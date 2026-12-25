@@ -1,0 +1,12 @@
+# 第三方資料
+
+程式碼以 MIT 授權（見 `LICENSE`）。以下資料檔沿用各自來源的授權：
+
+| 檔案 | 來源 | 授權 |
+| --- | --- | --- |
+| `data/phrases.txt` | 衍生自 [rime-essay](https://github.com/rime/rime-essay)，經篩選、統一用字並加入 `data/cantonese.txt` | LGPL-3.0（`LGPL-3.0.txt`，其引用的 GPL 見 `GPL-3.0.txt`） |
+| `data/quick.txt` | ibus-table-quick-classic（Roy Chan） | 來源註明 "Freely redistributable without restriction" |
+| `data/quick.txt` 的補充字 | [libcangjie](https://github.com/Cangjians/libcangjie) | 公有領域 |
+
+`data/phrases.txt` 內嵌於 `QuickTip32.dll` 與 `QuickTip64.dll`。要換成自己修改的詞表，
+可取得 <https://github.com/home9hk/Quick> 的原始碼，修改該檔後執行 `./build.sh` 重新建置。
