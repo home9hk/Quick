@@ -6,7 +6,7 @@
 namespace {
 
 // 從 s[i] 讀一個 UTF-8 字元並前進；格式錯誤時略過一個位元組並回傳空字串。
-std::u16string nextChar(const std::string& s, size_t& i) {
+std::u16string nextChar(std::string_view s, size_t& i) {
     unsigned char c = s[i];
     int len = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 0;
     if (!len || i + len > s.size()) { ++i; return {}; }
@@ -21,6 +21,41 @@ std::u16string nextChar(const std::string& s, size_t& i) {
     if (cp < 0x10000) return std::u16string(1, (char16_t)cp);
     cp -= 0x10000;
     return {(char16_t)(0xD800 + (cp >> 10)), (char16_t)(0xDC00 + (cp & 0x3FF))};
+}
+
+std::string lastCharUtf8(const std::u16string& s) {
+    char32_t c = s.back();
+    if (c >= 0xDC00 && c <= 0xDFFF && s.size() > 1) c = 0x10000 + ((s[s.size() - 2] - 0xD800) << 10) + (c - 0xDC00);
+    if (c < 0x80) return {(char)c};
+    if (c < 0x800) return {(char)(0xC0 | c >> 6), (char)(0x80 | (c & 63))};
+    if (c < 0x10000) return {(char)(0xE0 | c >> 12), (char)(0x80 | (c >> 6 & 63)), (char)(0x80 | (c & 63))};
+    return {(char)(0xF0 | c >> 18), (char)(0x80 | (c >> 12 & 63)), (char)(0x80 | (c >> 6 & 63)), (char)(0x80 | (c & 63))};
+}
+
+// 在依位元組排序的「鍵<TAB>內容」文字中二分搜尋，回傳內容；找不到回傳空字串。
+std::string_view findLine(std::string_view text, std::string_view key) {
+    size_t lo = 0, hi = text.size();
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        size_t begin = mid;
+        while (begin > lo && text[begin - 1] != '\n') --begin;
+        size_t end = std::min(text.find('\n', mid), text.size());
+        std::string_view line = text.substr(begin, end - begin);
+        size_t tab = std::min(line.find('\t'), line.size());
+        int c = line.substr(0, tab).compare(key);
+        if (c == 0) return tab < line.size() ? line.substr(tab + 1) : std::string_view();
+        if (c < 0) lo = std::min(end + 1, hi);
+        else hi = begin;
+    }
+    return {};
+}
+
+void addChars(std::string_view s, std::vector<std::u16string>& out) {
+    for (size_t i = 0; i < s.size();) {
+        auto ch = nextChar(s, i);
+        // U+3000 全形空格是正常的候選字
+        if (!ch.empty() && ch[0] > u' ' && std::find(out.begin(), out.end(), ch) == out.end()) out.push_back(ch);
+    }
 }
 
 const char16_t* fullWidth(char c) {
@@ -49,50 +84,23 @@ const char16_t kRadicals[] = u"日月金木水火土竹戈十大中一弓人心�
 
 }  // namespace
 
-void Engine::loadTable(const std::string& s) {
-    size_t i = s.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;  // 記事本會加 BOM
-    while (i < s.size()) {
-        size_t end = std::min(s.find('\n', i), s.size());
-        std::string code;
-        while (i < end && isalpha((unsigned char)s[i])) code += (char)tolower(s[i++]);
-        bool separated = i < end && (s[i] == ' ' || s[i] == '\t');
-        if (separated && (code.size() == 1 || code.size() == 2)) {
-            auto& list = table_[code];
-            while (i < end) {
-                auto ch = nextChar(s, i);
-                if (ch.empty() || ch[0] <= u' ') continue;
-                if (std::find(list.begin(), list.end(), ch) == list.end()) list.push_back(ch);
-            }
-        }
-        i = end + 1;
-    }
-}
-
-void Engine::loadPhrases(const std::string& s) {
-    size_t i = 0;
-    while (i < s.size()) {
-        size_t end = std::min(s.find('\n', i), s.size());
-        auto& list = phrases_[nextChar(s, i)];
-        std::u16string word;
-        while (i < end) {
-            auto ch = nextChar(s, i);
-            if (!ch.empty() && ch[0] > u' ') { word += ch; continue; }
-            if (!word.empty()) list.push_back(std::move(word));
-            word.clear();
-        }
-        if (!word.empty()) list.push_back(std::move(word));
-        i = end + 1;
-    }
+void Engine::setUserTable(std::string s) {
+    user_ = std::make_shared<const std::string>(std::move(s));
 }
 
 // 依剛送出文字的最後一個字找關聯字；沒有就維持清空狀態。
 void Engine::suggest(const std::u16string& s) {
     if (!associate || s.empty()) return;
-    bool pair = s.size() > 1 && s.back() >= 0xDC00 && s.back() <= 0xDFFF;
-    auto it = phrases_.find(s.substr(s.size() - (pair ? 2 : 1)));
-    if (it == phrases_.end()) return;
-    cands_ = it->second;
-    assoc_ = true;
+    std::string_view line = findLine(phrases_, lastCharUtf8(s));
+    std::u16string word;
+    for (size_t i = 0; i < line.size();) {
+        auto ch = nextChar(line, i);
+        if (!ch.empty() && ch[0] > u' ') { word += ch; continue; }
+        if (!word.empty()) cands_.push_back(std::move(word));
+        word.clear();
+    }
+    if (!word.empty()) cands_.push_back(std::move(word));
+    assoc_ = !cands_.empty();
 }
 
 void Engine::reset() {
@@ -104,8 +112,21 @@ void Engine::reset() {
 
 void Engine::lookup() {
     page_ = 0;
-    auto it = table_.find(code_);
-    cands_ = it == table_.end() ? std::vector<std::u16string>() : it->second;
+    cands_.clear();
+    if (code_.empty()) return;
+    addChars(findLine(table_, code_), cands_);
+    if (!user_) return;
+    std::string_view s = *user_;
+    size_t i = s.substr(0, 3) == "\xEF\xBB\xBF" ? 3 : 0;  // 記事本會加 BOM
+    while (i < s.size()) {
+        size_t end = std::min(s.find('\n', i), s.size());
+        std::string_view line = s.substr(i, end - i);
+        i = end + 1;
+        size_t n = 0;
+        while (n < line.size() && n < code_.size() && (line[n] | 0x20) == code_[n]) ++n;
+        if (n == code_.size() && n < line.size() && (line[n] == ' ' || line[n] == '\t'))
+            addChars(line.substr(n), cands_);
+    }
 }
 
 void Engine::takeFirst(std::u16string& commit) {
@@ -196,8 +217,7 @@ bool Engine::handle(Key key, std::u16string& commit) {
             return !commit.empty();
         }
         case Key::Other:
-            reset();
-            return false;
+            return composing;  // 組字中不讓方向鍵等移走游標
     }
     return false;
 }

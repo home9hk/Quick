@@ -1,5 +1,7 @@
 #include "../src/engine.h"
+#include "../src/placement.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -40,7 +42,7 @@ static std::u16string item(const Engine& e, size_t i) {
 int main(int, char** argv) {
     std::string table = slurp(argv[1]);
     Engine e;
-    e.loadTable(table);
+    e.setTable(table);
 
     CHECK(type(e, "of2") == u"你");
     CHECK(type(e, "ab1") == u"明");
@@ -86,20 +88,21 @@ int main(int, char** argv) {
     CHECK(e.code().empty());
 
     // 自訂字庫：BOM、CRLF、註解、增補平面字
-    e.loadTable("\xEF\xBB\xBFxz \xF0\xA0\xAE\xB7\xE6\x98\x8E\r\n# note\r\nabc x\r\nxw");
+    e.setUserTable("\xEF\xBB\xBFxz \xF0\xA0\xAE\xB7\xE6\x98\x8E\r\n# note\r\nabc x\r\nxw");
     CHECK(type(e, "xz1") == u"𠮷");
     CHECK(type(e, "xz2") == u"明");
 
     // 關聯字
     Engine a;
-    a.loadTable(table);
+    a.setTable(table);
     CHECK(type(a, "ha") == u"" && a.active());
     a.reset();
-    a.loadPhrases(slurp(argv[2]));
+    std::string phrases = slurp(argv[2]);
+    a.setPhrases(phrases);
     CHECK(type(a, "of2") == u"你" && a.associating() && a.code().empty());
     Engine b;
-    b.loadTable(table);
-    b.loadPhrases("\xE6\x98\x8E\t\xE6\x97\xA5 \xE6\x97\xA5\xE6\x98\x8E \xF0\xA0\xAE\xB7\n");
+    b.setTable(table);
+    b.setPhrases("\xE6\x98\x8E\t\xE6\x97\xA5 \xE6\x97\xA5\xE6\x98\x8E \xF0\xA0\xAE\xB7\n");
     CHECK(type(b, "ab1") == u"明" && b.pageItems().size() == 3);
     CHECK(item(b, 1) == u"日明" && item(b, 2) == u"𠮷");
     CHECK(type(b, "@") == u"日明" && b.associating());   // 選詞後以最後一字繼續關聯
@@ -121,6 +124,43 @@ int main(int, char** argv) {
     CHECK(type(b, "!") == u"！");
     b.associate = false;
     CHECK(type(b, "ab1") == u"明" && !b.active());
+
+    // 每一個碼、每一個字都要能用二分搜尋找到（資料若未排序會在這裡露餡）
+    size_t lines = 0;
+    for (size_t i = 0; i < table.size(); ++lines) {
+        size_t tab = table.find('\t', i), end = table.find('\n', i);
+        Engine c = a;
+        for (char k : table.substr(i, tab - i)) c.handle(toKey(k), out);
+        CHECK(!c.candidates().empty());
+        i = end + 1;
+    }
+    CHECK(lines > 600);
+    // 試鍵用的副本不影響原本的狀態
+    a.reset();
+    type(a, "a");
+    Engine probe = a;
+    probe.handle(toKey('b'), out);
+    CHECK(a.code() == "a" && probe.code() == "ab");
+    CHECK(a.handle({Key::Other}, out) && a.code() == "a");
+    a.reset();
+    CHECK(!a.handle({Key::Other}, out));
+
+    // 定位：無論文字在畫面哪裡、選字表多大，都不能蓋住文字，也不能跑出畫面
+    const Box screen = {-1920, 0, 0, 1080};
+    for (int w : {120, 300, 700})
+        for (int h : {135, 430, 700})
+            for (int x = -1920; x < 0; x += 37)
+                for (int y = 0; y < 1060; y += 29) {
+                    Box text = {x, y, x + 40, y + 20};
+                    Pos p = placeBeside(text, w, h, screen, 4);
+                    Box win = {p.x, p.y, p.x + w, p.y + h};
+                    CHECK(win.left >= screen.left && win.right <= screen.right && win.top >= screen.top && win.bottom <= screen.bottom);
+                    CHECK(win.right <= text.left || win.left >= std::min(text.right, screen.right) || win.bottom <= text.top || win.top >= text.bottom);
+                }
+    Pos below = placeBeside({-1000, 100, -960, 120}, 180, 270, screen, 4);
+    CHECK(below.x == -1000 && below.y == 124);          // 平常貼在文字下方
+    Pos above = placeBeside({-1000, 1000, -960, 1020}, 180, 270, screen, 4);
+    CHECK(above.x == -1000 && above.y == 1000 - 4 - 270);  // 下方不夠就改到上方
 
     puts(failures ? "FAILED" : "all engine tests passed");
     return failures != 0;

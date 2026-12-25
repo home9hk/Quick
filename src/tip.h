@@ -1,13 +1,123 @@
-// 鍵盤清單元件（tip.cpp）與主程式（main.cpp）的共同約定。GUID 發佈後不可更改。
+// 速成輸入法的 TSF 文字服務。每個使用輸入法的執行緒各有一個，由 Windows 建立並交付按鍵。
 #pragma once
-#include <windows.h>
+#include "globals.h"
+#include "tsf_extra.h"
 
-const wchar_t kMainClass[] = L"QuickIME.Main";
-const UINT WM_TIP = WM_APP + 10;  // wParam: 1 = 使用者在鍵盤清單選了本輸入法，0 = 已切走
+#include <functional>
+#include <string>
 
-const GUID CLSID_QuickTip = {0x68229ee9, 0x0f3b, 0x4c2b, {0xb2, 0x94, 0x7b, 0xed, 0x23, 0x4d, 0x22, 0x8d}};
-const GUID GUID_QuickProfile = {0xcde50958, 0x72e5, 0x4da2, {0x8a, 0xe3, 0x67, 0x65, 0x0c, 0xa3, 0xa5, 0xbc}};
-#define QUICK_TIP_ID L"{68229EE9-0F3B-4C2B-B294-7BED234D228D}{CDE50958-72E5-4DA2-8AE3-67650CA3A5BC}"
+#include "engine.h"
+#include "ui.h"
 
-// 可掛載的語言：繁體中文（香港）、（台灣）
-const LANGID kLangHK = 0x0C04, kLangTW = 0x0404;
+class LangButton;
+
+class TextService final : public ITfTextInputProcessor,
+                          public ITfThreadMgrEventSink,
+                          public ITfThreadFocusSink,
+                          public ITfKeyEventSink,
+                          public ITfCompositionSink,
+                          public ITfCompartmentEventSink,
+                          public TextLayoutSink,
+                          public CandidateListUIElement,
+                          private CandidateHost {
+public:
+    TextService();
+
+    STDMETHODIMP QueryInterface(REFIID iid, void** out) override;
+    STDMETHODIMP_(ULONG) AddRef() override;
+    STDMETHODIMP_(ULONG) Release() override;
+
+    // ITfTextInputProcessor
+    STDMETHODIMP Activate(ITfThreadMgr* mgr, TfClientId id) override;
+    STDMETHODIMP Deactivate() override;
+
+    // ITfThreadMgrEventSink
+    STDMETHODIMP OnInitDocumentMgr(ITfDocumentMgr*) override { return S_OK; }
+    STDMETHODIMP OnUninitDocumentMgr(ITfDocumentMgr*) override { return S_OK; }
+    STDMETHODIMP OnSetFocus(ITfDocumentMgr* now, ITfDocumentMgr* before) override;
+    STDMETHODIMP OnPushContext(ITfContext*) override { return S_OK; }
+    STDMETHODIMP OnPopContext(ITfContext*) override { return S_OK; }
+
+    // ITfThreadFocusSink
+    STDMETHODIMP OnSetThreadFocus() override;
+    STDMETHODIMP OnKillThreadFocus() override;
+
+    // ITfKeyEventSink
+    STDMETHODIMP OnSetFocus(BOOL foreground) override;
+    STDMETHODIMP OnTestKeyDown(ITfContext* ctx, WPARAM vk, LPARAM lp, BOOL* eaten) override;
+    STDMETHODIMP OnTestKeyUp(ITfContext* ctx, WPARAM vk, LPARAM lp, BOOL* eaten) override;
+    STDMETHODIMP OnKeyDown(ITfContext* ctx, WPARAM vk, LPARAM lp, BOOL* eaten) override;
+    STDMETHODIMP OnKeyUp(ITfContext* ctx, WPARAM vk, LPARAM lp, BOOL* eaten) override;
+    STDMETHODIMP OnPreservedKey(ITfContext*, REFGUID, BOOL* eaten) override { *eaten = FALSE; return S_OK; }
+
+    STDMETHODIMP OnCompositionTerminated(TfEditCookie ec, ITfComposition* comp) override;
+    STDMETHODIMP OnChange(REFGUID guid) override;  // ITfCompartmentEventSink
+    STDMETHODIMP OnLayoutChange(ITfContext* ctx, LayoutCode code, ITfContextView* view) override;
+
+    // ITfUIElement / ITfCandidateListUIElement：供自行繪製候選字的全螢幕遊戲使用
+    STDMETHODIMP GetDescription(BSTR* text) override;
+    STDMETHODIMP GetGUID(GUID* guid) override;
+    STDMETHODIMP Show(BOOL show) override;
+    STDMETHODIMP IsShown(BOOL* shown) override;
+    STDMETHODIMP GetUpdatedFlags(DWORD* flags) override;
+    STDMETHODIMP GetDocumentMgr(ITfDocumentMgr** doc) override;
+    STDMETHODIMP GetCount(UINT* count) override;
+    STDMETHODIMP GetSelection(UINT* index) override;
+    STDMETHODIMP GetString(UINT index, BSTR* text) override;
+    STDMETHODIMP GetPageIndex(UINT* index, UINT size, UINT* pages) override;
+    STDMETHODIMP SetPageIndex(UINT* index, UINT pages) override;
+    STDMETHODIMP GetCurrentPage(UINT* page) override;
+
+    bool chinese() const { return chinese_; }
+    void toggleChinese();
+    void showMenu(POINT screen);
+
+private:
+    ~TextService();
+    using Edit = std::function<void(TfEditCookie)>;
+    void requestEdit(ITfContext* ctx, DWORD flags, Edit edit);
+
+    void onPick(int indexOnPage) override;
+    void onTurnPage(int delta) override;
+    void onMenu(POINT screen) override { showMenu(screen); }
+
+    bool keyboardUsable(ITfContext* ctx);
+    void trackShift(WPARAM vk, bool down);
+    void setChinese(bool on);
+    void applySettings();
+    void loadUserTable();
+
+    void commitAndRefresh(ITfContext* ctx, const std::u16string& commit);
+    bool beginComposition(TfEditCookie ec, ITfContext* ctx);
+    void setCompositionText(TfEditCookie ec, const std::u16string& text);
+    void endComposition(TfEditCookie ec);
+    void abort();
+
+    bool textRect(TfEditCookie ec, ITfContext* ctx, RECT& out, bool& pending);
+    void refreshUi(TfEditCookie ec, ITfContext* ctx);
+    void showUi();
+    void hideUi();
+    void watchLayout(ITfContext* ctx);
+
+    LONG refs_ = 1;
+    ITfThreadMgr* mgr_ = nullptr;
+    TfClientId id_ = TF_CLIENTID_NULL;
+    DWORD threadMgrCookie_ = TF_INVALID_COOKIE, focusCookie_ = TF_INVALID_COOKIE, openCookie_ = TF_INVALID_COOKIE;
+    LangButton* button_ = nullptr;
+
+    Engine engine_;
+    Settings cfg_;
+    CandidateWindow window_;
+    bool chinese_ = true;
+    bool shiftAlone_ = false;
+    DWORD shiftTime_ = 0;
+
+    ITfComposition* comp_ = nullptr;
+    ITfContext* uiCtx_ = nullptr;  // 目前輸入所在的文件；選字表和組字都屬於它
+    DWORD layoutCookie_ = TF_INVALID_COOKIE;
+    RECT anchor_ = {};
+    bool hasAnchor_ = false;
+    bool uiVisible_ = false;   // 有候選清單要顯示
+    BOOL drawUi_ = TRUE;       // FALSE = 由程式（遊戲）自己繪製
+    DWORD uiId_ = TF_INVALID_UIELEMENTID;
+};
