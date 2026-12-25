@@ -30,6 +30,7 @@ jobs:
           path: |
             build/*.dll
             build/host*.exe
+            build/list_profiles.exe
           retention-days: 3
 
   windows:

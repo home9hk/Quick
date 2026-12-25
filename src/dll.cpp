@@ -69,12 +69,14 @@ HRESULT registerClass() {
 HRESULT registerProfiles() {
     wchar_t path[MAX_PATH];
     int len = GetModuleFileNameW(g_dll, path, MAX_PATH);
-    Com<ITfInputProcessorProfiles> profiles(CLSID_TF_InputProcessorProfiles, IID_ITfInputProcessorProfiles);
+    Com<ITfInputProcessorProfileMgr> profiles(CLSID_TF_InputProcessorProfiles, IID_ITfInputProcessorProfileMgr);
     if (FAILED(profiles.hr)) return profiles.hr;
-    HRESULT hr = profiles->Register(CLSID_QuickTip);
+    HRESULT hr = S_OK;
+    // 香港、台灣各登記一個，但預設都不啟用，否則鍵盤清單會出現兩個；由 changeUserList 啟用合適的那個
     for (LANGID lang : {kLangHK, kLangTW})
         if (SUCCEEDED(hr))
-            hr = profiles->AddLanguageProfile(CLSID_QuickTip, lang, GUID_QuickProfile, kImeName, lstrlenW(kImeName), path, len, 0);
+            hr = profiles->RegisterProfile(CLSID_QuickTip, lang, GUID_QuickProfile, kImeName, lstrlenW(kImeName), path, len, 0,
+                                           nullptr, 0, FALSE, 0);
     if (FAILED(hr)) return hr;
     Com<ITfCategoryMgr> cats(CLSID_TF_CategoryMgr, IID_ITfCategoryMgr);
     if (FAILED(cats.hr)) return cats.hr;
@@ -93,6 +95,13 @@ bool changeUserList(bool add) {
         if (RegGetValueW(HKEY_CURRENT_USER, key, L"Languages", RRF_RT_REG_MULTI_SZ, nullptr, &langs[0], &size)) langs.clear();
     }
     const bool tw = langs.find(L"-TW") != std::wstring::npos, hk = langs.find(L"-HK") != std::wstring::npos;
+    if (add) {  // 4.0.2 以前兩個都會啟用：關掉用不着的
+        Com<ITfInputProcessorProfiles> profiles(CLSID_TF_InputProcessorProfiles, IID_ITfInputProcessorProfiles);
+        if (SUCCEEDED(profiles.hr)) {
+            if (!tw) profiles->EnableLanguageProfile(CLSID_QuickTip, kLangTW, GUID_QuickProfile, FALSE);
+            if (tw && !hk) profiles->EnableLanguageProfile(CLSID_QuickTip, kLangHK, GUID_QuickProfile, FALSE);
+        }
+    }
     std::wstring list;
     if (!add || hk || !tw) list = L"0C04:" QUICK_TIP_ID;  // 兩者皆無時預設香港
     if (!add || tw) list += (list.empty() ? L"" : L";") + std::wstring(L"0404:" QUICK_TIP_ID);

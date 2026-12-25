@@ -29,6 +29,7 @@ for t in "i686 32" "x86_64 64"; do
     $1-w64-mingw32-g++ -std=c++17 -static -w -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0601 -I"$OUT" \
         tests/host_test.cpp -o "$OUT/host$2.exe" -lole32 -loleaut32 -luuid -lgdi32 -ladvapi32 &
 done
+x86_64-w64-mingw32-g++ -static -O1 tests/list_profiles.cpp -o "$OUT/list_profiles.exe" -lole32 -luuid
 wait
 test -f "$OUT/host32.exe" && test -f "$OUT/host64.exe"
 
