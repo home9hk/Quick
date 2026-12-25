@@ -1,0 +1,12 @@
+name: diag
+on: { push: { branches: ['claude/**'] } }
+permissions: { contents: read }
+jobs:
+  diag:
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, windows-11-arm], tag: [zh-Hant-HK, zh-HK, zh-Hant-TW] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - shell: pwsh
+        run: .\tests\diag.ps1 release\QuickIME-Setup.exe .\tests\list.exe ${{ matrix.tag }} en-GB
