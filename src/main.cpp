@@ -26,6 +26,7 @@ const wchar_t kMutex[] = L"QuickIME.SingleInstance";
 const wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
 const ULONG_PTR kMagic = 0x51494D45;  // 標記自己送出的按鍵，避免鉤子再次處理
+const int kMinW = 110, kMinH = 135;  // 選字表最小尺寸：五行字仍看得清楚
 const UINT WM_TRAY = WM_APP + 1;
 const UINT WM_COMMIT = WM_APP + 2;
 const UINT WM_REFRESH = WM_APP + 3;
@@ -191,27 +192,21 @@ void afterInput(const std::u16string& commit) {
 
 // ---------------------------------------------------------------- 選字表版面
 
+// 固定雙列直排：左列 1-5、右列 6-9，由上而下。拉伸視窗只改變字的大小，不改變排法。
 struct Layout {
-    int w, h, head, cols, rows, font;
+    static constexpr int kCols = 2, kRows = (Engine::kPageSize + kCols - 1) / kCols;
+    int w, h, head, font;
     RECT cell(int i) const {
-        int top = head + 1, gh = h - top - 1, gw = w - 2, c = i % cols, r = i / cols;
-        return {1 + gw * c / cols, top + gh * r / rows, 1 + gw * (c + 1) / cols, top + gh * (r + 1) / rows};
+        int top = head + 1, gh = h - top - 1, gw = w - 2, c = i / kRows, r = i % kRows;
+        return {1 + gw * c / kCols, top + gh * r / kRows, 1 + gw * (c + 1) / kCols, top + gh * (r + 1) / kRows};
     }
 };
 
-// 字的大小跟著視窗走：在所有「欄 x 列」排法中挑字最大的一種。
-// 拉寬變橫排、拉高變直排、拉大則字變大。chars 為每格預留的字數。
+// chars 為每格預留的字數。
 Layout layoutFor(int w, int h, int chars) {
-    Layout best = {w, h, 0, 1, 9, 0};
-    int head = std::max(px(18), std::min(px(48), h * 20 / 100));
-    for (int cols : {1, 2, 3, 5, 9}) {
-        int rows = (Engine::kPageSize + cols - 1) / cols;
-        int font = (int)std::min((w - 2) / cols / (chars + 0.75), (h - head - 2) / rows / 1.3);
-        if (font > best.font) best = {w, h, head, cols, rows, font};
-    }
-    best.head = head;
-    best.font = std::max(best.font, 6);
-    return best;
+    int head = std::max(px(18), std::min(px(48), h * 14 / 100));
+    int font = (int)std::min((w - 2) / Layout::kCols / (chars + 0.75), (h - head - 2) / Layout::kRows / 1.3);
+    return {w, h, head, std::max(font, 6)};
 }
 
 HFONT makeFont(int size, int weight = FW_NORMAL) {
@@ -281,7 +276,8 @@ int cellAt(POINT p) {
 void paintCandidates(HDC dc, int w, int h) {
     const Theme& th = cfg.dark ? kDark : kLight;
     auto items = shownItems();
-    Layout l = layoutFor(w, h, layoutChars(items));
+    const int slot = layoutChars(items);
+    Layout l = layoutFor(w, h, slot);
     RECT all = {0, 0, w, h}, head = {0, 0, w, l.head};
     SetDCBrushColor(dc, th.bg);
     FillRect(dc, &all, (HBRUSH)GetStockObject(DC_BRUSH));
@@ -314,10 +310,10 @@ void paintCandidates(HDC dc, int w, int h) {
             SetDCBrushColor(dc, th.hover);
             FillRect(dc, &c, (HBRUSH)GetStockObject(DC_BRUSH));
         }
-        // 數字與字視為一組，在格內置中
-        int chars = charCount(items[i]), room = c.right - c.left - numW - px(2);
+                int chars = charCount(items[i]), room = c.right - c.left - numW - px(2);
         int size = std::min(l.font, std::max(room / chars, 6));
-        int x = c.left + (c.right - c.left - numW - size * chars) / 2;
+        // 同一列的數字對齊；只有放不下的長詞才往左靠
+        int x = c.left + std::max<int>(px(1), (c.right - c.left - numW - std::max(l.font * slot, size * chars)) / 2);
         RECT n = {x, c.top, x + numW, c.bottom}, g = {x + numW, c.top, c.right, c.bottom};
         SelectObject(dc, numFont);
         SetTextColor(dc, th.num);
@@ -587,8 +583,8 @@ void showMenu() {
 }
 
 void defaultSize() {
-    cfg.w = px(300);
-    cfg.h = px(190);
+    cfg.w = px(180);
+    cfg.h = px(270);
 }
 
 void onCommand(int id) {
@@ -636,7 +632,7 @@ void dragCandidates() {
     int dx = c.x - ui.down.x, dy = c.y - ui.down.y;
     RECT r = ui.start;
     if (ui.edges) {
-        const int minW = px(110), minH = px(80);
+        const int minW = px(kMinW), minH = px(kMinH);
         if (ui.edges & EdgeL) r.left = std::min<LONG>(r.left + dx, r.right - minW);
         if (ui.edges & EdgeR) r.right = std::max<LONG>(r.right + dx, r.left + minW);
         if (ui.edges & EdgeT) r.top = std::min<LONG>(r.top + dy, r.bottom - minH);
@@ -852,7 +848,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, LPWSTR cmd, int) {
     dpi = GetDeviceCaps(dc, LOGPIXELSY);
     ReleaseDC(nullptr, dc);
     loadConfig();
-    if (cfg.w < px(110) || cfg.h < px(80)) defaultSize();
+    if (cfg.w < px(kMinW) || cfg.h < px(kMinH)) defaultSize();
     engine.spacePages = cfg.spacePages;
     engine.fullWidthPunct = cfg.punct;
     engine.associate = cfg.assoc;
