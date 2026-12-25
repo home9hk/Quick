@@ -330,6 +330,14 @@ static LRESULT CALLBACK appProc(HWND w, UINT m, WPARAM a, LPARAM b) {
 static int holdMs;
 static void hold(const char* name) { if (holdMs) { printf("SHOT %s\n", name); fflush(stdout); pump(holdMs); } }
 
+static DWORD WINAPI pressMenu(void* downs) {
+    for (int i = 0; i < 100 && !FindWindowW(L"#32768", nullptr); ++i) Sleep(20);
+    Sleep(holdMs ? holdMs : 200);
+    for (int i = 0; i < *(int*)downs; ++i) PostMessageW(app, WM_KEYDOWN, VK_DOWN, 0);
+    PostMessageW(app, WM_KEYDOWN, VK_RETURN, 0);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     holdMs = argc > 2 ? atoi(argv[2]) : 0;
     CoInitialize(nullptr);
@@ -589,15 +597,7 @@ int main(int argc, char** argv) {
         reset();
         // 右鍵選單：第三項是輸出簡體字
         auto menu = [&](int downs) {
-            static int presses;
-            presses = downs;
-            HANDLE th = CreateThread(nullptr, 0, [](void*) -> DWORD {
-                for (int i = 0; i < 100 && !FindWindowW(L"#32768", nullptr); ++i) Sleep(20);
-                Sleep(holdMs ? holdMs : 200);
-                for (int i = 0; i < presses; ++i) PostMessageW(app, WM_KEYDOWN, VK_DOWN, 0);
-                PostMessageW(app, WM_KEYDOWN, VK_RETURN, 0);
-                return 0;
-            }, nullptr, 0, nullptr);
+            HANDLE th = CreateThread(nullptr, 0, pressMenu, &downs, 0, nullptr);
             if (holdMs) { puts("SHOT menu"); fflush(stdout); }
             RECT area = {};
             langButton->OnClick(LBI_CLK_RIGHT, {300, 300}, &area);
