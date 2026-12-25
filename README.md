@@ -4,8 +4,14 @@
 
 ## 安裝
 
-執行 [`release/QuickIME-Setup.exe`](release/QuickIME-Setup.exe)，不需要系統管理員權限。
-不想安裝的話，直接執行 `release/QuickIME.exe` 也可以。
+執行 [`release/QuickIME-Setup.exe`](release/QuickIME-Setup.exe)，需要系統管理員權限（要登記到 Windows 鍵盤清單）。
+
+安裝後按 `Win`+`空白鍵`，選「速成輸入法」（在「繁體中文（香港）」底下；台灣用戶則在「繁體中文（台灣）」）：
+
+- 清單沒有出現：先登出再登入。仍沒有的話，到「設定 → 時間與語言 → 語言與地區 → 繁體中文 → 語言選項 → 新增鍵盤」加入。
+- 選了但沒反應：確認右下角有「速／英」浮標。實際處理按鍵的是 `QuickIME.exe`，它必須在執行中，所以請保留「開機時自動啟動」。
+
+不想安裝的話，直接執行 `release/QuickIME.exe`，用 `Ctrl`+`Space` 切換即可，只是不會出現在鍵盤清單。
 
 安裝檔沒有數位簽章，SmartScreen 可能會攔下，選「其他資訊 → 仍要執行」。
 程式使用鍵盤鉤子，部分防毒軟體可能會誤報；它不連網，也不記錄按鍵。
@@ -14,6 +20,7 @@
 
 | 按鍵 | 作用 |
 | --- | --- |
+| `Win`+`Space` | 從 Windows 鍵盤清單選用／離開本輸入法 |
 | `Ctrl`+`Space` | 切換中／英文（也可點「速／英」浮標） |
 | `A`–`Y` | 輸入字根（首碼 + 尾碼） |
 | `1`–`9` 或滑鼠點選 | 選字 |
@@ -41,7 +48,7 @@
 
 ## 建置
 
-Linux：`apt install g++ g++-mingw-w64-i686 nsis` 後執行 `./build.sh`。
+Linux：`apt install g++ g++-mingw-w64-i686 g++-mingw-w64-x86-64 nsis` 後執行 `./build.sh`。
 
 碼表 `data/quick.txt` 由 `tools/build_table.py` 產生，來源為 ibus-table-quick-classic
 （Roy Chan，可自由散佈）及 libcangjie（公有領域）。

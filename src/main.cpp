@@ -15,11 +15,11 @@
 
 #include "engine.h"
 #include "resource.h"
+#include "tip.h"
 
 namespace {
 
 const wchar_t kAppName[] = L"速成輸入法";
-const wchar_t kMainClass[] = L"QuickIME.Main";
 const wchar_t kCandClass[] = L"QuickIME.Candidates";
 const wchar_t kStatClass[] = L"QuickIME.Status";
 const wchar_t kMutex[] = L"QuickIME.SingleInstance";
@@ -30,7 +30,7 @@ const UINT WM_TRAY = WM_APP + 1;
 const UINT WM_COMMIT = WM_APP + 2;
 const UINT WM_REFRESH = WM_APP + 3;
 
-enum { TIMER_FOREGROUND = 1, TIMER_REHOOK = 2 };
+enum { TIMER_FOREGROUND = 1, TIMER_REHOOK = 2, TIMER_TIPOFF = 3 };
 enum Menu {
     ID_TOGGLE = 100, ID_PREVIEW, ID_FOLLOW, ID_SPACEPAGE, ID_PUNCT, ID_WMCHAR,
     ID_STATUS, ID_ASSOC, ID_DARK, ID_TWOCOL, ID_ONECOL, ID_AUTORUN, ID_USERDICT, ID_ADMIN, ID_RESETUI, ID_EXIT,
@@ -65,6 +65,7 @@ HHOOK hook;
 HANDLE mutexHandle;
 Engine engine;
 bool chinese = false;
+bool tipSelected = false;   // 使用者在 Windows 鍵盤清單中選了本輸入法
 bool preview = false;       // 未輸入時也顯示選字表，讓使用者調整大小
 std::u16string outbox;      // 等待送出的字
 HWND lastForeground;
@@ -466,6 +467,42 @@ void setChinese(bool on) {
     updateTray(NIM_MODIFY);
 }
 
+// ---------------------------------------------------------------- Windows 鍵盤清單
+
+// 只在「選中／離開」的瞬間切換；選中期間仍可用 Ctrl+Space 暫時打英文。
+void onTip(bool active) {
+    if (active) {
+        KillTimer(hMain, TIMER_TIPOFF);
+        if (tipSelected) return;
+        tipSelected = true;
+        if (!chinese) setChinese(true);
+    } else if (tipSelected) {
+        // 關閉程式時也會收到「離開」，但焦點隨即落到下一個視窗並再次通知「選中」，所以稍等再決定
+        SetTimer(hMain, TIMER_TIPOFF, 300, nullptr);
+    }
+}
+
+// 在目前使用者的鍵盤清單加入／移除本輸入法（元件本身由 regsvr32 註冊）
+int changeUserList(bool add) {
+    std::wstring langs;
+    DWORD size = 0;
+    const wchar_t key[] = L"Control Panel\\International\\User Profile";
+    if (!RegGetValueW(HKEY_CURRENT_USER, key, L"Languages", RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &size) && size) {
+        langs.resize(size / sizeof(wchar_t));
+        if (RegGetValueW(HKEY_CURRENT_USER, key, L"Languages", RRF_RT_REG_MULTI_SZ, nullptr, &langs[0], &size)) langs.clear();
+    }
+    bool tw = langs.find(L"-TW") != std::wstring::npos, hk = langs.find(L"-HK") != std::wstring::npos;
+    std::wstring list;
+    if (!add || hk || !tw) list = L"0C04:" QUICK_TIP_ID;  // 兩者皆無時預設香港
+    if (!add || tw) list += (list.empty() ? L"" : L";") + std::wstring(L"0404:" QUICK_TIP_ID);
+
+    typedef BOOL(WINAPI * InstallFn)(LPCWSTR, DWORD);
+    HMODULE lib = LoadLibraryExW(L"input.dll", nullptr, 0x800 /* LOAD_LIBRARY_SEARCH_SYSTEM32 */);
+    if (!lib) lib = LoadLibraryW(L"input.dll");  // 未更新的 Windows 7 不支援上面的旗標
+    auto install = lib ? (InstallFn)(void*)GetProcAddress(lib, "InstallLayoutOrTip") : nullptr;
+    return install && install(list.c_str(), add ? 0 : 1 /* ILOT_UNINSTALL */) ? 0 : 1;
+}
+
 // ---------------------------------------------------------------- 鍵盤鉤子
 
 bool translate(DWORD vk, bool shift, Key& k) {
@@ -807,6 +844,7 @@ LRESULT CALLBACK mainProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_COMMIT: flushOutbox(); return 0;
         case WM_REFRESH: refresh(); return 0;
+        case WM_TIP: onTip(wp); return 0;
         case WM_COMMAND: onCommand(LOWORD(wp)); return 0;
         case WM_TRAY:
             if (lp == WM_LBUTTONUP) setChinese(!chinese);
@@ -815,6 +853,10 @@ LRESULT CALLBACK mainProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_TIMER:
             if (wp == TIMER_REHOOK) {
                 installHook();
+            } else if (wp == TIMER_TIPOFF) {
+                KillTimer(w, TIMER_TIPOFF);
+                tipSelected = false;
+                if (chinese) setChinese(false);
             } else {
                 HWND fg = GetForegroundWindow();
                 if (fg != lastForeground) {
@@ -857,6 +899,8 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, LPWSTR cmd, int) {
         }
         return 0;
     }
+    if (wcsstr(cmd, L"/adduser")) return changeUserList(true);  // 供安裝程式使用
+    if (wcsstr(cmd, L"/removeuser")) return changeUserList(false);
     mutexHandle = CreateMutexW(nullptr, FALSE, kMutex);
     DWORD wait = WaitForSingleObject(mutexHandle, wcsstr(cmd, L"/restart") ? 8000 : 0);
     if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) {
@@ -878,6 +922,8 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, LPWSTR cmd, int) {
 
     const DWORD overlay = WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
     hMain = makeWindow(kMainClass, mainProc, WS_EX_TOOLWINDOW);
+    // 允許權限較低的程式（市集應用程式、開始功能表搜尋）通知本程式，本程式以管理員執行時也需要
+    ChangeWindowMessageFilterEx(hMain, WM_TIP, MSGFLT_ALLOW, nullptr);
     hCand = makeWindow(kCandClass, candProc, overlay);
     hStat = makeWindow(kStatClass, statProc, overlay);
     placeStatus();
