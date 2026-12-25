@@ -52,7 +52,7 @@ jobs:
         run: .\out\tests\host64.exe .\out\tests\QuickTip64.dll
       - name: 安裝、檢查鍵盤清單、解除安裝
         if: ${{ !cancelled() }}
-        run: .\tests\install_test.ps1 out\QuickIME-Setup\QuickIME-Setup.exe
+        run: .\tests\install_test.ps1 out\QuickIME-Setup\QuickIME-Setup.exe out\tests\list_profiles.exe
 
   # 推送 v 開頭的標籤時發佈
   release:

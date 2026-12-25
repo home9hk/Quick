@@ -14,4 +14,9 @@ Un; Dump 'uninstalled'
 Start-Process $Old '/S' -Wait; sleep 3; Dump '4.0.2'
 Start-Process $New '/S' -Wait; sleep 3; Dump 'upgraded from 4.0.2'
 Un; Dump 'uninstalled'
+Start-Process $Old '/S' -Wait; sleep 3
+$l = Get-WinUserLanguageList; foreach ($x in $l) { @($x.InputMethodTips | ? { $_ -match '68229EE9' }) | % { [void]$x.InputMethodTips.Remove($_) } }
+Set-WinUserLanguageList $l -Force 3>$null; sleep 2; Dump '4.0.2, one deleted by hand'
+Start-Process $New '/S' -Wait; sleep 3; Dump 'upgraded after that'
+Un; Dump 'uninstalled'
 exit 0

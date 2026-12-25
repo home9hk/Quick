@@ -85,26 +85,38 @@ HRESULT registerProfiles() {
     return hr;
 }
 
-// 在目前使用者的鍵盤清單加入／移除本輸入法
+// 在目前使用者的鍵盤清單加入／移除本輸入法。加入時保證只有一個：清單中已有的優先，否則依語言選擇。
 bool changeUserList(bool add) {
+    struct { LANGID lang; const wchar_t *suffix, *tip; bool spoken, listed; } items[] = {
+        {kLangHK, L"-HK", L"0C04:" QUICK_TIP_ID, false, false},
+        {kLangTW, L"-TW", L"0404:" QUICK_TIP_ID, false, false},
+    };
+    auto &hk = items[0], &tw = items[1];
+    const std::wstring key = L"Control Panel\\International\\User Profile";
     std::wstring langs;
     DWORD size = 0;
-    const wchar_t key[] = L"Control Panel\\International\\User Profile";
-    if (!RegGetValueW(HKEY_CURRENT_USER, key, L"Languages", RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &size) && size) {
-        langs.resize(size / sizeof(wchar_t));
-        if (RegGetValueW(HKEY_CURRENT_USER, key, L"Languages", RRF_RT_REG_MULTI_SZ, nullptr, &langs[0], &size)) langs.clear();
+    if (!RegGetValueW(HKEY_CURRENT_USER, key.c_str(), L"Languages", RRF_RT_REG_MULTI_SZ, nullptr, nullptr, &size) && size) {
+        langs.resize(size / sizeof(wchar_t) + 2);
+        if (RegGetValueW(HKEY_CURRENT_USER, key.c_str(), L"Languages", RRF_RT_REG_MULTI_SZ, nullptr, &langs[0], &size)) langs.clear();
     }
-    const bool tw = langs.find(L"-TW") != std::wstring::npos, hk = langs.find(L"-HK") != std::wstring::npos;
-    if (add) {  // 4.0.2 以前兩個都會啟用：關掉用不着的
-        Com<ITfInputProcessorProfiles> profiles(CLSID_TF_InputProcessorProfiles, IID_ITfInputProcessorProfiles);
-        if (SUCCEEDED(profiles.hr)) {
-            if (!tw) profiles->EnableLanguageProfile(CLSID_QuickTip, kLangTW, GUID_QuickProfile, FALSE);
-            if (tw && !hk) profiles->EnableLanguageProfile(CLSID_QuickTip, kLangHK, GUID_QuickProfile, FALSE);
+    for (const wchar_t* l = langs.c_str(); *l; l += lstrlenW(l) + 1)
+        for (auto& i : items) {
+            i.spoken |= wcsstr(l, i.suffix) != nullptr;
+            i.listed |= !RegGetValueW(HKEY_CURRENT_USER, (key + L"\\" + l).c_str(), i.tip, RRF_RT_ANY, nullptr, nullptr, nullptr);
         }
+    if (add && !hk.listed && !tw.listed) {
+        tw.listed = tw.spoken && !hk.spoken;
+        hk.listed = !tw.listed;  // 兩者皆無時預設香港
     }
     std::wstring list;
-    if (!add || hk || !tw) list = L"0C04:" QUICK_TIP_ID;  // 兩者皆無時預設香港
-    if (!add || tw) list += (list.empty() ? L"" : L";") + std::wstring(L"0404:" QUICK_TIP_ID);
+    for (auto& i : items)
+        if (i.listed) list += (list.empty() ? L"" : L";") + std::wstring(i.tip);
+    if (add) {  // 4.0.2 以前兩個都會啟用：關掉不在清單中的
+        Com<ITfInputProcessorProfiles> profiles(CLSID_TF_InputProcessorProfiles, IID_ITfInputProcessorProfiles);
+        for (auto& i : items)
+            if (SUCCEEDED(profiles.hr) && !i.listed) profiles->EnableLanguageProfile(CLSID_QuickTip, i.lang, GUID_QuickProfile, FALSE);
+    }
+    if (list.empty()) return true;  // 沒有可移除的；硬要移除反而會令系統加入一個空的語言
 
     typedef BOOL(WINAPI * InstallFn)(LPCWSTR, DWORD);
     wchar_t path[MAX_PATH];
