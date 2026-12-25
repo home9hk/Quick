@@ -491,6 +491,21 @@ int main(int argc, char** argv) {
     CHECK(!press('A') && !popup());
     kbDisabled = 0;
 
+    scenario = "caps lock";  // CapsLock 亮着時仍可打中文
+    BYTE ks[256];
+    GetKeyboardState(ks); ks[VK_CAPITAL] = 1; SetKeyboardState(ks);
+    CHECK(GetKeyState(VK_CAPITAL) & 1);
+    type("of2");
+    CHECK(text == L"你");
+    type("!");               // 關聯字
+    CHECK(text.size() > 1);
+    type("\x1b");
+    setKey(VK_SHIFT, true);
+    CHECK(!press('A'));      // Shift+字母仍是英文
+    setKey(VK_SHIFT, false);
+    reset();
+    GetKeyboardState(ks); ks[VK_CAPITAL] = 0; SetKeyboardState(ks);
+
     scenario = "toggle";
     BOOL e;
     auto shiftTap = [&] { setKey(VK_SHIFT, true); keySink->OnTestKeyDown(&context, VK_SHIFT, 0, &e); setKey(VK_SHIFT, false); keySink->OnTestKeyUp(&context, VK_SHIFT, 0, &e); pump(); };

@@ -88,7 +88,7 @@ Key translate(WPARAM vk) {
     const bool shift = down(VK_SHIFT);
     if (down(VK_CONTROL)) return {Key::Other};
     if (vk >= 'A' && vk <= 'Z') {
-        if (shift || (GetKeyState(VK_CAPITAL) & 1)) return {Key::Other};  // 大寫 = 直接打英文
+        if (shift) return {Key::Other};  // Shift+字母 = 直接打英文；CapsLock 不影響中文輸入
         return {Key::Letter, (char)(vk - 'A' + 'a')};
     }
     if (vk >= '0' && vk <= '9') return shift ? Key{Key::Punct, ")!@#$%^&*("[vk - '0']} : Key{Key::Digit, (char)vk};
