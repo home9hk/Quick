@@ -24,7 +24,7 @@ foreach ($languages in ('en-GB', 'zh-Hant-HK'), @('en-US')) {
     $p = Start-Process $Setup '/S' -Wait -PassThru
     Start-Sleep 2
     Check 'installer exit code 0' ($p.ExitCode -eq 0)
-    foreach ($f in 'QuickTip32.dll', 'QuickTip64.dll', 'LICENSE.txt', 'Uninstall.exe') { Check "installed $f" (Test-Path "$dir\$f") }
+    foreach ($f in 'QuickTip32.dll', 'QuickTip64.dll', 'handwriting.dat', 'LICENSE.txt', 'Uninstall.exe') { Check "installed $f" (Test-Path "$dir\$f") }
     Check 'COM class, 64-bit' (Test-Path "Registry::HKLM\SOFTWARE\Classes\CLSID\$clsid\InprocServer32")
     Check 'COM class, 32-bit' (Test-Path "Registry::HKLM\SOFTWARE\Classes\WOW6432Node\CLSID\$clsid\InprocServer32")
     foreach ($l in '0x00000c04', '0x00000404') { Check "language profile $l" (Test-Path "Registry::HKLM\SOFTWARE\Microsoft\CTF\TIP\$clsid\LanguageProfile\$l") }
