@@ -71,6 +71,10 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: QuickIME-Setup
-      - run: gh release create "$GITHUB_REF_NAME" QuickIME-Setup.exe --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+      # 在網頁上建立發佈時，發佈頁已經存在，只需附上安裝檔
+      - run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+          gh release upload "$GITHUB_REF_NAME" QuickIME-Setup.exe --repo "$GITHUB_REPOSITORY" --clobber
         env:
           GH_TOKEN: ${{ github.token }}
