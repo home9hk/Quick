@@ -22,10 +22,10 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "TradChinese"
 
-VIProductVersion "4.1.0.0"
+VIProductVersion "4.2.0.0"
 VIAddVersionKey /LANG=1028 "ProductName" "速成輸入法"
 VIAddVersionKey /LANG=1028 "FileDescription" "速成輸入法安裝程式"
-VIAddVersionKey /LANG=1028 "FileVersion" "4.1.0"
+VIAddVersionKey /LANG=1028 "FileVersion" "4.2.0"
 VIAddVersionKey /LANG=1028 "LegalCopyright" "Copyright (c) 2026 home9hk, MIT License"
 
 ; 元件會被其他程式載入而無法覆寫或刪除，但可以改名：先改名讓位，重新開機時再刪
@@ -71,6 +71,8 @@ Section
     MessageBox MB_ICONEXCLAMATION "檔案已安裝，但未能自動加入鍵盤清單（代碼 $1）。$\r$\n$\r$\n請到「設定 → 時間與語言 → 語言與地區 → 繁體中文 → 語言選項 → 新增鍵盤」手動加入「速成輸入法」。" /SD IDOK
   ${EndIf}
 
+  !insertmacro removeDll "handwriting.dat"
+  File "data/handwriting.dat"
   File "/oname=LICENSE.txt" "LICENSE"
   SetOutPath "$INSTDIR\licenses"
   File "licenses/*.*"
@@ -79,7 +81,7 @@ Section
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\速成輸入法 自訂字庫.lnk" "$WINDIR\notepad.exe" '"$APPDATA\QuickIME\user.txt"'
   WriteRegStr HKLM "${UNINST}" "DisplayName" "速成輸入法"
-  WriteRegStr HKLM "${UNINST}" "DisplayVersion" "4.1.0"
+  WriteRegStr HKLM "${UNINST}" "DisplayVersion" "4.2.0"
   WriteRegStr HKLM "${UNINST}" "DisplayIcon" "$INSTDIR\QuickTip32.dll"
   WriteRegStr HKLM "${UNINST}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKLM "${UNINST}" "NoModify" 1
@@ -93,7 +95,10 @@ Section "Uninstall"
   ${EndIf}
   ExecWait '"$SYSDIR\regsvr32.exe" /u /s "$INSTDIR\QuickTip32.dll"'
   !insertmacro removeDll "QuickTip32.dll"
+  !insertmacro removeDll "handwriting.dat"
   Delete "$INSTDIR\LICENSE.txt"
+  Delete "$INSTDIR\licenses\LGPL-2.1.txt"
+  Delete "$INSTDIR\licenses\ARPHICPL.txt"
   Delete "$INSTDIR\licenses\LGPL-3.0.txt"
   Delete "$INSTDIR\licenses\GPL-3.0.txt"
   Delete "$INSTDIR\licenses\Apache-2.0.txt"

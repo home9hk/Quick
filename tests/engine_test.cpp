@@ -1,4 +1,5 @@
 #include "../src/engine.h"
+#include "../src/handwriting.h"
 #include "../src/simplify.h"
 #include "../src/text.h"
 #include "../src/placement.h"
@@ -191,6 +192,33 @@ int main(int, char** argv) {
         i = end + 1;
     }
     CHECK(keys > 3000);
+
+    // 反查速成碼
+    e.setTable(table);
+    CHECK(e.codesFor(u"明") == std::vector<std::string>{"ab"} && Engine::radicalsOf("ab") == u"日月");
+    CHECK(e.codesFor(u"日") == std::vector<std::string>{"a"} && e.codesFor(u"x").empty() && e.codesFor(u"").empty());
+    CHECK(e.codesFor(u"咗").size() == 1);
+
+    // 手寫辨識：座標是手寫的大概位置
+    const std::string shapes = slurp(argv[4]);
+    Handwriting hw;
+    CHECK(hw.recognize({{{0, 0}, {9, 9}}}, 8).empty());  // 未載入
+    CHECK(!hw.load("abcd") && !hw.load("") && !hw.load(shapes.substr(0, 1000)) && !hw.loaded());
+    CHECK(hw.load(shapes));
+    auto sees = [&](std::vector<InkStroke> ink, char32_t want, size_t within) {
+        auto r = hw.recognize(ink, 8);
+        auto at = std::find(r.begin(), r.end(), want);
+        return r.size() == 8 && at < r.begin() + within;
+    };
+    std::vector<InkStroke> ming = {{{20, 40}, {22, 120}}, {{20, 42}, {70, 38}, {68, 118}}, {{24, 78}, {66, 76}}, {{24, 116}, {68, 114}},
+        {{110, 25}, {108, 100}, {90, 150}}, {{110, 27}, {170, 25}, {168, 145}, {150, 138}}, {{112, 60}, {166, 58}}, {{110, 95}, {166, 92}}};
+    CHECK(sees(ming, U'明', 1));
+    std::swap(ming[0], ming[6]);
+    std::swap(ming[2], ming[5]);
+    CHECK(sees(ming, U'明', 3));                                      // 筆順錯亂
+    CHECK(sees({{{10, 50}, {190, 46}}}, U'一', 3));
+    CHECK(sees({{{100, 10}, {60, 110}, {10, 180}}, {{95, 60}, {140, 130}, {195, 180}}}, U'人', 3));
+    CHECK(sees({{{100, 10}}, {{50, 50}}}, U'\0', 0) == false && hw.recognize({{}, {}}, 8).empty());  // 只有點、空筆劃都不可出錯
 
     puts(failures ? "FAILED" : "all engine tests passed");
     return failures != 0;

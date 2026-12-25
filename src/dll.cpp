@@ -165,7 +165,10 @@ extern "C" {
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, void*) {
     if (reason == DLL_PROCESS_ATTACH) g_dll = h;
-    else if (reason == DLL_PROCESS_DETACH) CandidateWindow::unregisterClass();
+    else if (reason == DLL_PROCESS_DETACH) {
+        CandidateWindow::unregisterClass();
+        LookupWindow::unregisterClass();
+    }
     return TRUE;
 }
 

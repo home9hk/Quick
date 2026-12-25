@@ -19,6 +19,11 @@ struct Settings {
     void resetUi();
 };
 
+struct Theme { COLORREF bg, head, headText, text, num, hover, line; };
+const Theme& themeFor(const Settings& s);
+int dpiFor(HWND w);
+HFONT makeFont(int size);
+
 struct CandidateView {
     std::u16string title;
     std::vector<std::u16string> items;

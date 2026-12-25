@@ -11,8 +11,8 @@
 12 RCDATA "../data/simplified.txt"
 
 1 VERSIONINFO
-FILEVERSION 4,1,0,0
-PRODUCTVERSION 4,1,0,0
+FILEVERSION 4,2,0,0
+PRODUCTVERSION 4,2,0,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -20,8 +20,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", L"速成輸入法"
       VALUE "ProductName", L"速成輸入法"
-      VALUE "FileVersion", "4.1.0"
-      VALUE "ProductVersion", "4.1.0"
+      VALUE "FileVersion", "4.2.0"
+      VALUE "ProductVersion", "4.2.0"
     END
   END
   BLOCK "VarFileInfo" BEGIN VALUE "Translation", 0x0404, 0x04B0 END

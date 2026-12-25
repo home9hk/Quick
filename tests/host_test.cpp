@@ -535,6 +535,16 @@ int main(int argc, char** argv) {
     DestroyIcon(icon);
     reset();
 
+    // 右鍵選單：按「下」幾次再按 Enter
+    auto menu = [&](int downs) {
+        HANDLE th = CreateThread(nullptr, 0, pressMenu, &downs, 0, nullptr);
+        if (holdMs) { puts("SHOT menu"); fflush(stdout); }
+        RECT area = {};
+        langButton->OnClick(LBI_CLK_RIGHT, {300, 300}, &area);
+        WaitForSingleObject(th, 5000);
+        CloseHandle(th);
+        pump(50);
+    };
     scenario = "simplified output";
     {
         auto label = [] { BSTR b = nullptr; langButton->GetText(&b); std::wstring s = b ? b : L""; SysFreeString(b); return s; };
@@ -595,20 +605,90 @@ int main(int argc, char** argv) {
         mgrSink->OnSetFocus((ITfDocumentMgr*)1, (ITfDocumentMgr*)2);
         CHECK(label() == L"繁");
         reset();
-        // 右鍵選單：第三項是輸出簡體字
-        auto menu = [&](int downs) {
-            HANDLE th = CreateThread(nullptr, 0, pressMenu, &downs, 0, nullptr);
-            if (holdMs) { puts("SHOT menu"); fflush(stdout); }
-            RECT area = {};
-            langButton->OnClick(LBI_CLK_RIGHT, {300, 300}, &area);
-            WaitForSingleObject(th, 5000);
-            CloseHandle(th);
-            pump(50);
-        };
         menu(3);
         CHECK(label() == L"簡" && setting() == 1);
         menu(2);
         CHECK(label() == L"繁" && setting() == 0);
+    }
+
+    scenario = "handwriting lookup";
+    {
+        auto box = [] { HWND h = FindWindowW(L"QuickIME.Lookup", nullptr); return h && IsWindowVisible(h) ? h : nullptr; };
+        auto hotkey = [&](LPARAM extra = 0) {
+            BOOL t = FALSE, k = FALSE;
+            PostMessageW(app, WM_NULL, 0, 0);  // 讓訊息時間前進
+            pump(40);
+            setKey(VK_MENU, true);
+            keySink->OnTestKeyDown(&context, VK_OEM_3, (0x29 << 16) | extra, &t);
+            if (t) keySink->OnKeyDown(&context, VK_OEM_3, (0x29 << 16) | extra, &k);
+            setKey(VK_MENU, false);
+            pump(20);
+            return t && k;
+        };
+        auto drawing = [&](std::vector<std::vector<POINT>> strokes) {
+            for (auto& s : strokes) {
+                SendMessageW(box(), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(s[0].x + 30, s[0].y + 60));
+                for (auto& p : s) SendMessageW(box(), WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(p.x + 30, p.y + 60));
+                SendMessageW(box(), WM_LBUTTONUP, 0, MAKELPARAM(s.back().x + 30, s.back().y + 60));
+            }
+            pump();
+        };
+        auto result = [&] { wchar_t t[400] = L""; GetWindowTextW(box(), t, 400); return std::wstring(t); };
+        const std::vector<std::vector<POINT>> ming = {{{20, 40}, {22, 120}}, {{20, 42}, {70, 38}, {68, 118}}, {{24, 78}, {66, 76}}, {{24, 116}, {68, 114}},
+            {{110, 25}, {108, 100}, {90, 150}}, {{110, 27}, {170, 25}, {168, 145}, {150, 138}}, {{112, 60}, {166, 58}}, {{110, 95}, {166, 92}}};
+        CHECK(!box() && hotkey() && box() && GetForegroundWindow() == app);
+        hold("lookup_empty");
+        drawing(ming);
+        CHECK(result().find(L"手寫查碼|明 日月 AB") == 0);
+        CHECK(GetForegroundWindow() == app && text.empty());       // 不搶焦點，也不影響文件
+        type("ab");                                                 // 開着方框照樣可以打字
+        CHECK(popup() && clearOfText());
+        RECT b, c, overlap;
+        GetWindowRect(box(), &b);
+        GetWindowRect(popup(), &c);
+        CHECK(!IntersectRect(&overlap, &b, &c));
+        hold("lookup");
+        type("1");
+        CHECK(text == L"明");
+        CHECK(press(VK_ESCAPE) && !box());                          // Esc 先關方框
+        CHECK(popup());                                             // 關聯字表仍在
+        reset();
+        CHECK(!press(VK_ESCAPE));                                   // 方框關了，Esc 還給程式
+        CHECK(hotkey() && box() && result() == L"手寫查碼");       // 重開時是空白的
+        drawing({ming[0], ming[1], ming[2], ming[3]});
+        CHECK(result().find(L"日 日 A") != std::wstring::npos);
+        auto clickAt = [&](int x, int y) { SendMessageW(box(), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y)); SendMessageW(box(), WM_LBUTTONUP, 0, MAKELPARAM(x, y)); pump(); };
+        const std::wstring four = result();
+        drawing({ming[4]});
+        CHECK(result() != four);
+        clickAt(60, 316);                                           // 復原一筆
+        CHECK(result() == four);
+        clickAt(200, 316);                                          // 清除
+        CHECK(result() == L"手寫查碼");
+        clickAt(450, 14);                                           // ✕
+        CHECK(!box());
+        CHECK(hotkey() && box() && hotkey(1 << 30) && box() && hotkey() && !box());  // 再按一次關閉；按住不放不會閃
+        CHECK(hotkey() && box());
+        focusSink->OnKillThreadFocus();                             // 切到別的程式
+        CHECK(!box());
+        menu(4);                                                    // 右鍵選單
+        CHECK(box());
+        CHECK(press(VK_ESCAPE) && !box());
+        for (originY = 0; originY < sh - CH; originY += 90)         // 無論在哪裡打字都不遮住文字
+            for (originX = 0; originX < sw; originX += 310) {
+                layoutDirty = true;
+                hotkey();
+                RECT t = charRect(selStart, selStart);
+                ++t.right;
+                GetWindowRect(box(), &b);
+                CHECK(!IntersectRect(&overlap, &b, &t) && b.left >= 0 && b.top >= 0 && b.right <= sw && b.bottom <= sh);
+                press(VK_ESCAPE);
+            }
+        originX = 60; originY = 80;
+        shiftTap();
+        CHECK(!hotkey() && !box());                                 // 英文模式留給程式
+        shiftTap();
+        reset();
     }
 
     scenario = "interruptions";

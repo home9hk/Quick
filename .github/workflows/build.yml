@@ -29,7 +29,9 @@ jobs:
           name: tests
           path: |
             build/*.dll
+            build/handwriting.dat
             build/host*.exe
+            build/real*.exe
             build/list_profiles.exe
           retention-days: 3
 
@@ -50,6 +52,9 @@ jobs:
       - name: 端對端測試（64 位元）
         if: ${{ !cancelled() }}
         run: .\out\tests\host64.exe .\out\tests\QuickTip64.dll
+      - name: 真實打字（安裝後以真正的 TSF 和按鍵輸入）
+        if: ${{ !cancelled() }}
+        run: .\tests\real_test.ps1 out\QuickIME-Setup\QuickIME-Setup.exe out\tests
       - name: 安裝、檢查鍵盤清單、解除安裝
         if: ${{ !cancelled() }}
         run: .\tests\install_test.ps1 out\QuickIME-Setup\QuickIME-Setup.exe out\tests\list_profiles.exe

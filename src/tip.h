@@ -7,6 +7,7 @@
 #include <string>
 
 #include "engine.h"
+#include "lookup.h"
 #include "simplify.h"
 #include "ui.h"
 
@@ -49,7 +50,7 @@ public:
     STDMETHODIMP OnTestKeyUp(ITfContext* ctx, WPARAM vk, LPARAM lp, BOOL* eaten) override;
     STDMETHODIMP OnKeyDown(ITfContext* ctx, WPARAM vk, LPARAM lp, BOOL* eaten) override;
     STDMETHODIMP OnKeyUp(ITfContext* ctx, WPARAM vk, LPARAM lp, BOOL* eaten) override;
-    STDMETHODIMP OnPreservedKey(ITfContext*, REFGUID, BOOL* eaten) override { *eaten = FALSE; return S_OK; }
+    STDMETHODIMP OnPreservedKey(ITfContext* ctx, REFGUID guid, BOOL* eaten) override;
 
     STDMETHODIMP OnCompositionTerminated(TfEditCookie ec, ITfComposition* comp) override;
     STDMETHODIMP OnChange(REFGUID guid) override;  // ITfCompartmentEventSink
@@ -78,7 +79,7 @@ public:
 private:
     ~TextService();
     using Edit = std::function<void(TfEditCookie)>;
-    void requestEdit(ITfContext* ctx, DWORD flags, Edit edit);
+    bool requestEdit(ITfContext* ctx, DWORD flags, Edit edit);
 
     void onPick(int indexOnPage) override;
     void onTurnPage(int delta) override;
@@ -100,6 +101,8 @@ private:
     void refreshUi(TfEditCookie ec, ITfContext* ctx);
     void showUi();
     void hideUi();
+    HWND ownerOf(ITfContext* ctx);
+    void toggleLookup(ITfContext* ctx);
     void watchLayout(ITfContext* ctx);
 
     LONG refs_ = 1;
@@ -112,6 +115,9 @@ private:
     Simplifier simplifier_;
     Settings cfg_;
     CandidateWindow window_;
+    LookupWindow lookup_;
+    LONG lookupTime_ = 0;
+    TF_PRESERVEDKEY lookupKey_ = {};
     bool chinese_ = true;
     bool shiftAlone_ = false;
     DWORD shiftTime_ = 0;

@@ -105,10 +105,22 @@ void Engine::turnPage(int delta) {
     if (n) page_ = ((page_ + delta) % n + n) % n;
 }
 
-std::u16string Engine::radicals() const {
+std::u16string Engine::radicalsOf(const std::string& code) {
     std::u16string r;
-    for (char c : code_) r += kRadicals[c - 'a'];
+    for (char c : code) r += kRadicals[c - 'a'];
     return r;
+}
+
+std::vector<std::string> Engine::codesFor(const std::u16string& ch) const {
+    std::vector<std::string> codes;
+    const std::string key = toUtf8(ch);
+    for (size_t i = 0; !key.empty() && (i = table_.find(key, i)) != std::string_view::npos;) {
+        const size_t line = i ? table_.rfind('\n', i) + 1 : 0;  // npos + 1 = 0
+        const size_t tab = table_.find('\t', line);
+        if (tab < i) codes.emplace_back(table_.substr(line, tab - line));
+        i = std::min(table_.find('\n', i), table_.size());
+    }
+    return codes;
 }
 
 std::vector<std::u16string> Engine::pageItems() const {
