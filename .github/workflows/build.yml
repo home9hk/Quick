@@ -1,0 +1,69 @@
+name: 建置
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: 安裝工具
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ g++-mingw-w64-i686 g++-mingw-w64-x86-64 nsis
+      - name: 編譯、測試引擎、製作安裝檔
+        run: ./build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: QuickIME-Setup
+          path: release/QuickIME-Setup.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tests
+          path: |
+            build/*.dll
+            build/host*.exe
+          retention-days: 3
+
+  windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: out
+      - name: 端對端測試（32 位元）
+        run: .\out\tests\host32.exe .\out\tests\QuickTip32.dll
+      - name: 端對端測試（64 位元）
+        if: ${{ !cancelled() }}
+        run: .\out\tests\host64.exe .\out\tests\QuickTip64.dll
+      - name: 安裝、檢查鍵盤清單、解除安裝
+        if: ${{ !cancelled() }}
+        run: .\tests\install_test.ps1 out\QuickIME-Setup\QuickIME-Setup.exe
+
+  # 推送 v 開頭的標籤時發佈
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: QuickIME-Setup
+      - run: gh release create "$GITHUB_REF_NAME" QuickIME-Setup.exe --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

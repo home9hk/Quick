@@ -46,13 +46,15 @@ Windows 的正式輸入法（TSF 文字服務），與「Microsoft 速成」同�
 Linux：`apt install g++ g++-mingw-w64-i686 g++-mingw-w64-x86-64 nsis` 後執行 `./build.sh`（包含引擎測試）。
 
 `tests/host_test.cpp` 扮演應用程式端的 TSF，載入真正的 DLL 打字並檢查結果，可在 Windows 或 Wine 執行：
+`wine build/host64.exe build/QuickTip64.dll`
 
-```sh
-python3 tests/gen_stubs.py /usr/share/mingw-w64/include > build/stubs.h
-x86_64-w64-mingw32-g++ -std=c++17 -static -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0601 -w tests/host_test.cpp \
-    -o build/host64.exe -lole32 -loleaut32 -luuid -lgdi32 -ladvapi32
-wine build/host64.exe build/QuickTip64.dll
-```
+每次推送，GitHub Actions 都會由原始碼重新建置，再在 Windows 上執行端對端測試及安裝測試。
+安裝檔可在該次執行的 Artifacts 下載；推送 `v4.0.2` 這類標籤則會自動發佈到 Releases。
+
+## 授權
+
+程式碼採用 [MIT 授權](LICENSE)。內附的碼表和關聯詞表沿用來源的授權，
+其中 `data/phrases.txt` 為 LGPL-3.0，詳見 [第三方資料](licenses/THIRD-PARTY.md)。
 
 碼表 `data/quick.txt` 由 `tools/build_table.py` 產生，來源為 ibus-table-quick-classic
 （Roy Chan，可自由散佈）及 libcangjie（公有領域）。

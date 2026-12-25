@@ -3,7 +3,7 @@
 #include <initguid.h>
 #include "../src/globals.h"
 #include "../src/tsf_extra.h"
-#include "../build/stubs.h"
+#include "stubs.h"
 
 #include <cstdio>
 #include <deque>
