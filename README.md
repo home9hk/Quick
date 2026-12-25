@@ -22,11 +22,12 @@
 | `Backspace` / `Esc` | 刪一碼／取消 |
 | `Shift`+字母、`CapsLock` | 直接輸入大寫英文 |
 | `Z`+字母 | 符號 |
+| `Shift`+`1`–`9` 或滑鼠點選 | 選關聯字（出字後自動顯示，可連續選；繼續打字即自動關閉） |
 
 **選字表**：拖曳任何一邊或角落可放大縮小，字會跟著變大，並自動改排成橫式、方形或直式。
 拖曳中間可移動，移動後會固定在該處。大小和位置會自動記住。
 
-在「速／英」浮標或系統匣圖示按右鍵可開啟設定選單，包括自訂字庫、開機自動啟動等。
+在「速／英」浮標或系統匣圖示按右鍵可開啟設定選單，包括黑暗模式、關聯字開關、自訂字庫、開機自動啟動等。
 
 ## 在遊戲中使用
 
@@ -43,3 +44,6 @@ Linux：`apt install g++ g++-mingw-w64-i686 nsis` 後執行 `./build.sh`。
 
 碼表 `data/quick.txt` 由 `tools/build_table.py` 產生，來源為 ibus-table-quick-classic
 （Roy Chan，可自由散佈）及 libcangjie（公有領域）。
+
+關聯詞表 `data/phrases.txt` 由 `tools/build_phrases.py` 產生，衍生自
+[rime-essay](https://github.com/rime/rime-essay)（LGPL-3），另加 `data/cantonese.txt` 的常用粵語詞。

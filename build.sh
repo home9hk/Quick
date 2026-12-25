@@ -7,7 +7,7 @@ OUT=$(mktemp -d); trap 'rm -rf "$OUT"' EXIT
 mkdir -p release
 
 g++ -std=c++17 -Wall -Wextra tests/engine_test.cpp src/engine.cpp -o "$OUT/test"
-"$OUT/test" data/quick.txt
+"$OUT/test" data/quick.txt data/phrases.txt
 
 i686-w64-mingw32-windres -I src src/app.rc -o "$OUT/app.o" --include-dir=src
 i686-w64-mingw32-g++ -std=c++17 -Os -Wall -Wextra -Wno-missing-field-initializers -Wno-cast-function-type \

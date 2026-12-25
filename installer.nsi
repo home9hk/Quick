@@ -33,7 +33,7 @@ Section "速成輸入法（必要）"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\速成輸入法.lnk" "$INSTDIR\QuickIME.exe"
   WriteRegStr HKCU "${UNINST}" "DisplayName" "速成輸入法"
-  WriteRegStr HKCU "${UNINST}" "DisplayVersion" "2.0.0"
+  WriteRegStr HKCU "${UNINST}" "DisplayVersion" "2.1.0"
   WriteRegStr HKCU "${UNINST}" "DisplayIcon" "$INSTDIR\QuickIME.exe"
   WriteRegStr HKCU "${UNINST}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKCU "${UNINST}" "NoModify" 1

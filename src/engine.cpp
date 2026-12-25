@@ -1,6 +1,7 @@
 #include "engine.h"
 
 #include <algorithm>
+#include <cstring>
 
 namespace {
 
@@ -67,7 +68,35 @@ void Engine::loadTable(const std::string& s) {
     }
 }
 
+void Engine::loadPhrases(const std::string& s) {
+    size_t i = 0;
+    while (i < s.size()) {
+        size_t end = std::min(s.find('\n', i), s.size());
+        auto& list = phrases_[nextChar(s, i)];
+        std::u16string word;
+        while (i < end) {
+            auto ch = nextChar(s, i);
+            if (!ch.empty() && ch[0] > u' ') { word += ch; continue; }
+            if (!word.empty()) list.push_back(std::move(word));
+            word.clear();
+        }
+        if (!word.empty()) list.push_back(std::move(word));
+        i = end + 1;
+    }
+}
+
+// 依剛送出文字的最後一個字找關聯字；沒有就維持清空狀態。
+void Engine::suggest(const std::u16string& s) {
+    if (!associate || s.empty()) return;
+    bool pair = s.size() > 1 && s.back() >= 0xDC00 && s.back() <= 0xDFFF;
+    auto it = phrases_.find(s.substr(s.size() - (pair ? 2 : 1)));
+    if (it == phrases_.end()) return;
+    cands_ = it->second;
+    assoc_ = true;
+}
+
 void Engine::reset() {
+    assoc_ = false;
     code_.clear();
     cands_.clear();
     page_ = 0;
@@ -86,8 +115,10 @@ void Engine::takeFirst(std::u16string& commit) {
 bool Engine::pick(int i, std::u16string& commit) {
     size_t n = (size_t)page_ * kPageSize + i;
     if (i < 0 || i >= kPageSize || n >= cands_.size()) return false;
-    commit += cands_[n];
+    const std::u16string text = cands_[n];
+    commit += text;
     reset();
+    suggest(text);
     return true;
 }
 
@@ -109,11 +140,23 @@ std::vector<std::u16string> Engine::pageItems() const {
 }
 
 bool Engine::handle(Key key, std::u16string& commit) {
+    if (assoc_) {
+        // 與原版相同：Shift+數字選關聯字，其餘按鍵關閉關聯字表後照常處理
+        static const char kShiftDigits[] = "!@#$%^&*(";
+        const char* d = key.type == Key::Punct ? strchr(kShiftDigits, key.ch) : nullptr;
+        if (d && pick((int)(d - kShiftDigits), commit)) return true;
+        if ((key.type == Key::PageUp || key.type == Key::PageDown) && pageCount() > 1) {
+            turnPage(key.type == Key::PageUp ? -1 : 1);
+            return true;
+        }
+        reset();
+        if (key.type == Key::Esc) return true;
+    }
     const bool composing = !code_.empty();
     switch (key.type) {
         case Key::Letter:
             // 已有兩碼又打下一個字：自動送出第一個候選字，接著打
-            if (code_.size() == 2) takeFirst(commit);
+            if (code_.size() == 2) { takeFirst(commit); reset(); }
             code_ += key.ch;
             lookup();
             return true;
@@ -147,7 +190,7 @@ bool Engine::handle(Key key, std::u16string& commit) {
                 return true;
             }
             const char16_t* fw = fullWidthPunct ? fullWidth(key.ch) : nullptr;
-            if (composing) takeFirst(commit);
+            if (composing) { takeFirst(commit); reset(); }
             if (fw) commit += fw;
             else if (!commit.empty()) commit += (char16_t)key.ch;  // 一併送出以保持次序
             return !commit.empty();

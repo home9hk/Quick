@@ -33,18 +33,22 @@ const UINT WM_REFRESH = WM_APP + 3;
 enum { TIMER_FOREGROUND = 1, TIMER_REHOOK = 2 };
 enum Menu {
     ID_TOGGLE = 100, ID_PREVIEW, ID_FOLLOW, ID_SPACEPAGE, ID_PUNCT, ID_WMCHAR,
-    ID_STATUS, ID_AUTORUN, ID_USERDICT, ID_ADMIN, ID_RESETUI, ID_EXIT,
+    ID_STATUS, ID_ASSOC, ID_DARK, ID_AUTORUN, ID_USERDICT, ID_ADMIN, ID_RESETUI, ID_EXIT,
 };
 
-const COLORREF kBg = RGB(255, 255, 255), kHead = RGB(38, 50, 70), kText = RGB(25, 25, 25),
-               kNum = RGB(200, 60, 30), kHover = RGB(222, 234, 252), kLine = RGB(120, 135, 160),
-               kAccent = RGB(200, 60, 30);
+const COLORREF kAccent = RGB(200, 60, 30), kStatusOff = RGB(38, 50, 70);
+
+struct Theme { COLORREF bg, head, headText, text, num, hover, line; };
+const Theme kLight = {RGB(255, 255, 255), RGB(38, 50, 70), RGB(255, 255, 255), RGB(25, 25, 25),
+                      RGB(200, 60, 30), RGB(222, 234, 252), RGB(120, 135, 160)};
+const Theme kDark = {RGB(45, 45, 48), RGB(30, 30, 32), RGB(235, 235, 235), RGB(255, 255, 255),
+                     RGB(255, 150, 100), RGB(75, 80, 92), RGB(105, 105, 110)};
 
 struct Config {
     int w = 0, h = 0;                        // 選字表大小（0 = 依 DPI 取預設值）
     int x = INT_MIN, y = INT_MIN;            // 選字表固定位置
     int sx = INT_MIN, sy = INT_MIN;          // 狀態列位置
-    int follow = 1, spacePages = 1, punct = 1, wmChar = 0, status = 1;
+    int follow = 1, spacePages = 1, punct = 1, wmChar = 0, status = 1, assoc = 1, dark = 0;
 } cfg;
 
 HINSTANCE inst;
@@ -75,7 +79,7 @@ const Setting kSettings[] = {
     {L"width", &cfg.w}, {L"height", &cfg.h}, {L"x", &cfg.x}, {L"y", &cfg.y},
     {L"status_x", &cfg.sx}, {L"status_y", &cfg.sy}, {L"follow_caret", &cfg.follow},
     {L"space_pages", &cfg.spacePages}, {L"fullwidth_punct", &cfg.punct},
-    {L"send_wm_char", &cfg.wmChar}, {L"show_status", &cfg.status},
+    {L"send_wm_char", &cfg.wmChar}, {L"show_status", &cfg.status}, {L"association", &cfg.assoc}, {L"dark", &cfg.dark},
 };
 
 void loadConfig() {
@@ -96,10 +100,14 @@ void saveConfig() {
         WritePrivateProfileStringW(L"ui", s.name, std::to_wstring(*s.value).c_str(), ini.c_str());
 }
 
+std::string resourceText(int id) {
+    HRSRC r = FindResourceW(inst, MAKEINTRESOURCEW(id), (LPCWSTR)RT_RCDATA);
+    return {(const char*)LockResource(LoadResource(inst, r)), SizeofResource(inst, r)};
+}
+
 void loadTables() {
     engine.clearTable();
-    HRSRC r = FindResourceW(inst, MAKEINTRESOURCEW(IDR_TABLE), (LPCWSTR)RT_RCDATA);
-    engine.loadTable(std::string((const char*)LockResource(LoadResource(inst, r)), SizeofResource(inst, r)));
+    engine.loadTable(resourceText(IDR_TABLE));
     HANDLE f = CreateFileW((dataDir + L"\\user.txt").c_str(), GENERIC_READ,
                            FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
     if (f == INVALID_HANDLE_VALUE) return;
@@ -192,13 +200,13 @@ struct Layout {
 };
 
 // 字的大小跟著視窗走：在所有「欄 x 列」排法中挑字最大的一種。
-// 拉寬變橫排、拉高變直排、拉大則字變大。
-Layout layoutFor(int w, int h) {
+// 拉寬變橫排、拉高變直排、拉大則字變大。chars 為每格預留的字數。
+Layout layoutFor(int w, int h, int chars) {
     Layout best = {w, h, 0, 1, 9, 0};
     int head = std::max(px(18), std::min(px(48), h * 20 / 100));
     for (int cols : {1, 2, 3, 5, 9}) {
         int rows = (Engine::kPageSize + cols - 1) / cols;
-        int font = (int)std::min((w - 2) / cols / 1.75, (h - head - 2) / rows / 1.3);
+        int font = (int)std::min((w - 2) / cols / (chars + 0.75), (h - head - 2) / rows / 1.3);
         if (font > best.font) best = {w, h, head, cols, rows, font};
     }
     best.head = head;
@@ -244,14 +252,25 @@ LPCWSTR edgeCursor(int e) {
 }
 
 std::vector<std::u16string> shownItems() {
-    if (preview && engine.code().empty()) return {u"速", u"成", u"輸", u"入", u"法", u"調", u"整", u"大", u"小"};
+    if (preview && !engine.active()) return {u"速", u"成", u"輸", u"入", u"法", u"調", u"整", u"大", u"小"};
     return engine.pageItems();
+}
+
+int charCount(const std::u16string& s) {
+    return (int)std::count_if(s.begin(), s.end(), [](char16_t c) { return c < 0xDC00 || c > 0xDFFF; });
+}
+
+// 排版用的字數。最多算兩個字：三字詞只縮小自己，不拖累整頁。
+int layoutChars(const std::vector<std::u16string>& items) {
+    int n = 1;
+    for (auto& s : items) n = std::max(n, charCount(s));
+    return std::min(n, 2);
 }
 
 int cellAt(POINT p) {
     RECT r;
     GetClientRect(hCand, &r);
-    Layout l = layoutFor(r.right, r.bottom);
+    Layout l = layoutFor(r.right, r.bottom, layoutChars(shownItems()));
     for (int i = 0; i < Engine::kPageSize; ++i) {
         RECT c = l.cell(i);
         if (PtInRect(&c, p)) return i;
@@ -260,21 +279,28 @@ int cellAt(POINT p) {
 }
 
 void paintCandidates(HDC dc, int w, int h) {
-    Layout l = layoutFor(w, h);
+    const Theme& th = cfg.dark ? kDark : kLight;
+    auto items = shownItems();
+    Layout l = layoutFor(w, h, layoutChars(items));
     RECT all = {0, 0, w, h}, head = {0, 0, w, l.head};
-    SetDCBrushColor(dc, kBg);
+    SetDCBrushColor(dc, th.bg);
     FillRect(dc, &all, (HBRUSH)GetStockObject(DC_BRUSH));
-    SetDCBrushColor(dc, kHead);
+    SetDCBrushColor(dc, th.head);
     FillRect(dc, &head, (HBRUSH)GetStockObject(DC_BRUSH));
     SetBkMode(dc, TRANSPARENT);
 
-    // 標題約需 8 個字寬，視窗很窄時縮小字體以免字根與頁碼重疊
-    HFONT headFont = makeFont(std::min(l.head * 58 / 100, (w - px(16)) / 8)), bigFont = makeFont(l.font), numFont = makeFont(std::max(l.font * 45 / 100, 6));
+    // 視窗很窄時縮小標題字體以免左右文字重疊；關聯字的提示較長，放不下就省略
+    bool hint = engine.associating() && w >= px(220);
+    HFONT headFont = makeFont(std::min(l.head * 58 / 100, (w - px(16)) / (hint ? 12 : 8))), bigFont = makeFont(l.font);
+    int numSize = std::max(l.font * 45 / 100, px(9)), numW = numSize * 85 / 100;
+    HFONT numFont = makeFont(numSize);
     HGDIOBJ old = SelectObject(dc, headFont);
-    SetTextColor(dc, RGB(255, 255, 255));
+    SetTextColor(dc, th.headText);
     RECT t = {px(8), 0, w - px(8), l.head};
-    bool sample = preview && engine.code().empty();
-    std::u16string left = sample ? u"拖曳邊界調整大小" : engine.radicals();
+    bool sample = preview && !engine.active();
+    std::u16string left = sample ? u"拖曳邊界調整大小"
+                        : engine.associating() ? (hint ? u"關聯 Shift+數字" : u"關聯")
+                                               : engine.radicals();
     if (!sample && engine.pageCount() == 0) left += u"（無字）";
     DrawTextW(dc, wide(left), -1, &t, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
     if (!sample && engine.pageCount() > 1) {
@@ -282,23 +308,26 @@ void paintCandidates(HDC dc, int w, int h) {
         DrawTextW(dc, p.c_str(), -1, &t, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX);
     }
 
-    auto items = shownItems();
     for (int i = 0; i < (int)items.size(); ++i) {
         RECT c = l.cell(i);
         if (i == ui.hover) {
-            SetDCBrushColor(dc, kHover);
+            SetDCBrushColor(dc, th.hover);
             FillRect(dc, &c, (HBRUSH)GetStockObject(DC_BRUSH));
         }
         // 數字與字視為一組，在格內置中
-        int numW = l.font * 40 / 100, x = c.left + (c.right - c.left - numW - l.font) / 2;
+        int chars = charCount(items[i]), room = c.right - c.left - numW - px(2);
+        int size = std::min(l.font, std::max(room / chars, 6));
+        int x = c.left + (c.right - c.left - numW - size * chars) / 2;
         RECT n = {x, c.top, x + numW, c.bottom}, g = {x + numW, c.top, c.right, c.bottom};
         SelectObject(dc, numFont);
-        SetTextColor(dc, kNum);
+        SetTextColor(dc, th.num);
         wchar_t num[2] = {(wchar_t)(L'1' + i), 0};
         DrawTextW(dc, num, 1, &n, DT_SINGLELINE | DT_VCENTER | DT_NOCLIP);
-        SelectObject(dc, bigFont);
-        SetTextColor(dc, kText);
+        HFONT small = size < l.font ? makeFont(size) : nullptr;
+        SelectObject(dc, small ? small : bigFont);
+        SetTextColor(dc, th.text);
         DrawTextW(dc, wide(items[i]), -1, &g, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+        if (small) { SelectObject(dc, bigFont); DeleteObject(small); }
     }
 
     SelectObject(dc, old);
@@ -306,11 +335,11 @@ void paintCandidates(HDC dc, int w, int h) {
     DeleteObject(bigFont);
     DeleteObject(numFont);
 
-    SetDCBrushColor(dc, kLine);
+    SetDCBrushColor(dc, th.line);
     FrameRect(dc, &all, (HBRUSH)GetStockObject(DC_BRUSH));
     // 右下角的拉伸提示
     HGDIOBJ oldPen = SelectObject(dc, GetStockObject(DC_PEN));
-    SetDCPenColor(dc, kLine);
+    SetDCPenColor(dc, th.line);
     for (int d = px(4); d <= px(12); d += px(4)) {
         MoveToEx(dc, w - 1 - d, h - 2, nullptr);
         LineTo(dc, w - 1, h - 2 - d);
@@ -385,7 +414,7 @@ void showCandidates() {
 }
 
 void refresh() {
-    if (chinese && (!engine.code().empty() || preview)) {
+    if (chinese && (engine.active() || preview)) {
         showCandidates();
         return;
     }
@@ -478,15 +507,15 @@ bool onKeyDown(DWORD vk) {
 
     Key k = {Key::Other};
     if (!ctrl && !alt && !win) translate(vk, shift, k);
-    if (preview && k.type == Key::Esc && engine.code().empty()) {
+    if (preview && k.type == Key::Esc && !engine.active()) {
         preview = false;
         PostMessageW(hMain, WM_REFRESH, 0, 0);
         return true;
     }
-    bool wasComposing = !engine.code().empty();
+    bool wasActive = engine.active();
     std::u16string commit;
     bool eaten = engine.handle(k, commit);
-    if (eaten || wasComposing) afterInput(commit);
+    if (eaten || wasActive) afterInput(commit);
     return eaten;
 }
 
@@ -535,9 +564,11 @@ void showMenu() {
     add(ID_PREVIEW, L"顯示選字表以調整大小／位置", preview);
     add(ID_FOLLOW, L"選字表跟隨文字游標", cfg.follow);
     add(ID_STATUS, L"顯示中／英狀態浮標", cfg.status);
+    add(ID_DARK, L"黑暗模式", cfg.dark);
     add(ID_RESETUI, L"還原預設大小及位置");
     sep();
     add(ID_SPACEPAGE, L"空白鍵翻頁（取消則選第一個字）", cfg.spacePages);
+    add(ID_ASSOC, L"關聯字（Shift+數字選取）", cfg.assoc);
     add(ID_PUNCT, L"全形標點", cfg.punct);
     add(ID_WMCHAR, L"相容送字模式（遊戲收不到字時試用）", cfg.wmChar);
     add(ID_USERDICT, L"編輯自訂字庫…");
@@ -574,6 +605,8 @@ void onCommand(int id) {
         case ID_STATUS: cfg.status = !cfg.status; placeStatus(); break;
         case ID_SPACEPAGE: cfg.spacePages = !cfg.spacePages; engine.spacePages = cfg.spacePages; break;
         case ID_PUNCT: cfg.punct = !cfg.punct; engine.fullWidthPunct = cfg.punct; break;
+        case ID_ASSOC: cfg.assoc = !cfg.assoc; engine.associate = cfg.assoc; engine.reset(); break;
+        case ID_DARK: cfg.dark = !cfg.dark; break;
         case ID_WMCHAR: cfg.wmChar = !cfg.wmChar; break;
         case ID_RESETUI:
             defaultSize();
@@ -675,7 +708,7 @@ LRESULT CALLBACK candProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             std::u16string commit;
             int cell = cellAt(p);
             if (cell >= 0) {
-                if (engine.code().empty()) preview = false;
+                if (!engine.active()) preview = false;
                 else engine.pick(cell, commit);
             } else if (p.x > r.right / 2) {  // 標題右半：點頁碼左右兩側翻頁
                 engine.turnPage(p.x > r.right * 7 / 8 ? 1 : -1);
@@ -705,7 +738,7 @@ LRESULT CALLBACK statProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_PAINT:
             paintBuffered(w, [](HDC dc, int cx, int cy) {
                 RECT r = {0, 0, cx, cy};
-                SetDCBrushColor(dc, chinese ? kAccent : kHead);
+                SetDCBrushColor(dc, chinese ? kAccent : kStatusOff);
                 FillRect(dc, &r, (HBRUSH)GetStockObject(DC_BRUSH));
                 HFONT f = makeFont(cy * 62 / 100, FW_BOLD);
                 HGDIOBJ old = SelectObject(dc, f);
@@ -771,7 +804,7 @@ LRESULT CALLBACK mainProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                 if (fg != lastForeground) {
                     // 換了視窗：丟掉打到一半的碼，並重新壓到最上層（遊戲啟動時常會蓋過來）
                     lastForeground = fg;
-                    if (!engine.code().empty()) { engine.reset(); refresh(); }
+                    if (engine.active()) { engine.reset(); refresh(); }
                     if (cfg.status) SetWindowPos(hStat, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 }
             }
@@ -822,7 +855,9 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, LPWSTR cmd, int) {
     if (cfg.w < px(110) || cfg.h < px(80)) defaultSize();
     engine.spacePages = cfg.spacePages;
     engine.fullWidthPunct = cfg.punct;
+    engine.associate = cfg.assoc;
     loadTables();
+    engine.loadPhrases(resourceText(IDR_PHRASES));
 
     const DWORD overlay = WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
     hMain = makeWindow(kMainClass, mainProc, WS_EX_TOOLWINDOW);
