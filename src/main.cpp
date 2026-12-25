@@ -26,7 +26,6 @@ const wchar_t kMutex[] = L"QuickIME.SingleInstance";
 const wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
 const ULONG_PTR kMagic = 0x51494D45;  // 標記自己送出的按鍵，避免鉤子再次處理
-const int kMinW = 110, kMinH = 135;  // 選字表最小尺寸：五行字仍看得清楚
 const UINT WM_TRAY = WM_APP + 1;
 const UINT WM_COMMIT = WM_APP + 2;
 const UINT WM_REFRESH = WM_APP + 3;
@@ -34,7 +33,7 @@ const UINT WM_REFRESH = WM_APP + 3;
 enum { TIMER_FOREGROUND = 1, TIMER_REHOOK = 2 };
 enum Menu {
     ID_TOGGLE = 100, ID_PREVIEW, ID_FOLLOW, ID_SPACEPAGE, ID_PUNCT, ID_WMCHAR,
-    ID_STATUS, ID_ASSOC, ID_DARK, ID_AUTORUN, ID_USERDICT, ID_ADMIN, ID_RESETUI, ID_EXIT,
+    ID_STATUS, ID_ASSOC, ID_DARK, ID_TWOCOL, ID_ONECOL, ID_AUTORUN, ID_USERDICT, ID_ADMIN, ID_RESETUI, ID_EXIT,
 };
 
 const COLORREF kAccent = RGB(200, 60, 30), kStatusOff = RGB(38, 50, 70);
@@ -45,12 +44,20 @@ const Theme kLight = {RGB(255, 255, 255), RGB(38, 50, 70), RGB(255, 255, 255), R
 const Theme kDark = {RGB(45, 45, 48), RGB(30, 30, 32), RGB(235, 235, 235), RGB(255, 255, 255),
                      RGB(255, 150, 100), RGB(75, 80, 92), RGB(105, 105, 110)};
 
+struct CandSize { int w, h; };
+// 索引 0 = 雙直排（5 行）、1 = 單直排（9 行）；單位為 96 DPI 像素
+const CandSize kDefaultSize[2] = {{180, 270}, {120, 430}};
+const CandSize kMinSize[2] = {{110, 135}, {90, 215}};
+
 struct Config {
-    int w = 0, h = 0;                        // 選字表大小（0 = 依 DPI 取預設值）
+    int single = 0;                          // 1 = 單直排
+    CandSize size[2] = {};                   // 兩種排法各自的大小（0 = 依 DPI 取預設值）
     int x = INT_MIN, y = INT_MIN;            // 選字表固定位置
     int sx = INT_MIN, sy = INT_MIN;          // 狀態列位置
     int follow = 1, spacePages = 1, punct = 1, wmChar = 0, status = 1, assoc = 1, dark = 0;
 } cfg;
+
+CandSize& candSize() { return cfg.size[cfg.single]; }
 
 HINSTANCE inst;
 HWND hMain, hCand, hStat;
@@ -77,7 +84,9 @@ bool isDown(int vk) { return GetAsyncKeyState(vk) & 0x8000; }
 
 struct Setting { const wchar_t* name; int* value; };
 const Setting kSettings[] = {
-    {L"width", &cfg.w}, {L"height", &cfg.h}, {L"x", &cfg.x}, {L"y", &cfg.y},
+    {L"width", &cfg.size[0].w}, {L"height", &cfg.size[0].h},
+    {L"single_width", &cfg.size[1].w}, {L"single_height", &cfg.size[1].h}, {L"single_column", &cfg.single},
+    {L"x", &cfg.x}, {L"y", &cfg.y},
     {L"status_x", &cfg.sx}, {L"status_y", &cfg.sy}, {L"follow_caret", &cfg.follow},
     {L"space_pages", &cfg.spacePages}, {L"fullwidth_punct", &cfg.punct},
     {L"send_wm_char", &cfg.wmChar}, {L"show_status", &cfg.status}, {L"association", &cfg.assoc}, {L"dark", &cfg.dark},
@@ -192,21 +201,22 @@ void afterInput(const std::u16string& commit) {
 
 // ---------------------------------------------------------------- 選字表版面
 
-// 固定雙列直排：左列 1-5、右列 6-9，由上而下。拉伸視窗只改變字的大小，不改變排法。
+// 直排：由上而下編號。雙直排為左 1-5、右 6-9；單直排為 1-9 一行到底。
+// 拉伸視窗只改變字的大小，不改變排法。
 struct Layout {
-    static constexpr int kCols = 2, kRows = (Engine::kPageSize + kCols - 1) / kCols;
-    int w, h, head, font;
+    int w, h, head, cols, rows, font;
     RECT cell(int i) const {
-        int top = head + 1, gh = h - top - 1, gw = w - 2, c = i / kRows, r = i % kRows;
-        return {1 + gw * c / kCols, top + gh * r / kRows, 1 + gw * (c + 1) / kCols, top + gh * (r + 1) / kRows};
+        int top = head + 1, gh = h - top - 1, gw = w - 2, c = i / rows, r = i % rows;
+        return {1 + gw * c / cols, top + gh * r / rows, 1 + gw * (c + 1) / cols, top + gh * (r + 1) / rows};
     }
 };
 
 // chars 為每格預留的字數。
 Layout layoutFor(int w, int h, int chars) {
-    int head = std::max(px(18), std::min(px(48), h * 14 / 100));
-    int font = (int)std::min((w - 2) / Layout::kCols / (chars + 0.75), (h - head - 2) / Layout::kRows / 1.3);
-    return {w, h, head, std::max(font, 6)};
+    const int cols = cfg.single ? 1 : 2, rows = (Engine::kPageSize + cols - 1) / cols;
+    int head = std::max(px(18), std::min(px(48), h * (cfg.single ? 9 : 14) / 100));
+    int font = (int)std::min((w - 2) / cols / (chars + 0.75), (h - head - 2) / rows / 1.3);
+    return {w, h, head, cols, rows, std::max(font, 6)};
 }
 
 HFONT makeFont(int size, int weight = FW_NORMAL) {
@@ -313,7 +323,8 @@ void paintCandidates(HDC dc, int w, int h) {
                 int chars = charCount(items[i]), room = c.right - c.left - numW - px(2);
         int size = std::min(l.font, std::max(room / chars, 6));
         // 同一列的數字對齊；只有放不下的長詞才往左靠
-        int x = c.left + std::max<int>(px(1), (c.right - c.left - numW - std::max(l.font * slot, size * chars)) / 2);
+        int cellW = c.right - c.left, aligned = (cellW - numW - l.font * slot) / 2;
+        int x = c.left + std::max(px(1), std::min(aligned, cellW - numW - size * chars - px(1)));
         RECT n = {x, c.top, x + numW, c.bottom}, g = {x + numW, c.top, c.right, c.bottom};
         SelectObject(dc, numFont);
         SetTextColor(dc, th.num);
@@ -391,21 +402,22 @@ void showCandidates() {
     }
     RECT caret;
     POINT p;
+    const int w = candSize().w, h = candSize().h;
     if (cfg.follow && !preview && caretRect(caret)) {
         RECT m = monitorRect({caret.left, caret.bottom});
         int y = caret.bottom + px(4);
-        if (y + cfg.h > m.bottom) y = caret.top - px(4) - cfg.h;
-        p = clampTo(m, caret.left, y, cfg.w, cfg.h);
+        if (y + h > m.bottom) y = caret.top - px(4) - h;
+        p = clampTo(m, caret.left, y, w, h);
     } else if (cfg.x != INT_MIN && cfg.y != INT_MIN) {
-        p = clampTo(monitorRect({cfg.x + cfg.w / 2, cfg.y + cfg.h / 2}), cfg.x, cfg.y, cfg.w, cfg.h);
+        p = clampTo(monitorRect({cfg.x + w / 2, cfg.y + h / 2}), cfg.x, cfg.y, w, h);
     } else {
         // 遊戲通常沒有系統游標：預設放在該視窗所在螢幕的中下方
         MONITORINFO mi = {sizeof mi};
         GetMonitorInfoW(MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY), &mi);
         RECT m = mi.rcMonitor;
-        p = clampTo(m, (m.left + m.right - cfg.w) / 2, m.top + (m.bottom - m.top) * 6 / 10, cfg.w, cfg.h);
+        p = clampTo(m, (m.left + m.right - w) / 2, m.top + (m.bottom - m.top) * 6 / 10, w, h);
     }
-    SetWindowPos(hCand, HWND_TOPMOST, p.x, p.y, cfg.w, cfg.h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    SetWindowPos(hCand, HWND_TOPMOST, p.x, p.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     InvalidateRect(hCand, nullptr, FALSE);
 }
 
@@ -563,6 +575,10 @@ void showMenu() {
     add(ID_DARK, L"黑暗模式", cfg.dark);
     add(ID_RESETUI, L"還原預設大小及位置");
     sep();
+    add(ID_TWOCOL, L"雙直排");
+    add(ID_ONECOL, L"單直排");
+    CheckMenuRadioItem(m, ID_TWOCOL, ID_ONECOL, cfg.single ? ID_ONECOL : ID_TWOCOL, MF_BYCOMMAND);
+    sep();
     add(ID_SPACEPAGE, L"空白鍵翻頁（取消則選第一個字）", cfg.spacePages);
     add(ID_ASSOC, L"關聯字（Shift+數字選取）", cfg.assoc);
     add(ID_PUNCT, L"全形標點", cfg.punct);
@@ -582,9 +598,11 @@ void showMenu() {
     if (previous && GetForegroundWindow() == hMain) SetForegroundWindow(previous);  // 把焦點還給遊戲
 }
 
-void defaultSize() {
-    cfg.w = px(180);
-    cfg.h = px(270);
+// 尚未設定或小於下限時套用預設大小
+void fixSizes() {
+    for (int i = 0; i < 2; ++i)
+        if (cfg.size[i].w < px(kMinSize[i].w) || cfg.size[i].h < px(kMinSize[i].h))
+            cfg.size[i] = {px(kDefaultSize[i].w), px(kDefaultSize[i].h)};
 }
 
 void onCommand(int id) {
@@ -602,10 +620,13 @@ void onCommand(int id) {
         case ID_SPACEPAGE: cfg.spacePages = !cfg.spacePages; engine.spacePages = cfg.spacePages; break;
         case ID_PUNCT: cfg.punct = !cfg.punct; engine.fullWidthPunct = cfg.punct; break;
         case ID_ASSOC: cfg.assoc = !cfg.assoc; engine.associate = cfg.assoc; engine.reset(); break;
+        case ID_TWOCOL: cfg.single = 0; break;
+        case ID_ONECOL: cfg.single = 1; break;
         case ID_DARK: cfg.dark = !cfg.dark; break;
         case ID_WMCHAR: cfg.wmChar = !cfg.wmChar; break;
         case ID_RESETUI:
-            defaultSize();
+            candSize() = {};
+            fixSizes();
             cfg.x = cfg.y = cfg.sx = cfg.sy = INT_MIN;
             cfg.follow = 1;
             placeStatus();
@@ -632,7 +653,7 @@ void dragCandidates() {
     int dx = c.x - ui.down.x, dy = c.y - ui.down.y;
     RECT r = ui.start;
     if (ui.edges) {
-        const int minW = px(kMinW), minH = px(kMinH);
+        const int minW = px(kMinSize[cfg.single].w), minH = px(kMinSize[cfg.single].h);
         if (ui.edges & EdgeL) r.left = std::min<LONG>(r.left + dx, r.right - minW);
         if (ui.edges & EdgeR) r.right = std::max<LONG>(r.right + dx, r.left + minW);
         if (ui.edges & EdgeT) r.top = std::min<LONG>(r.top + dy, r.bottom - minH);
@@ -651,8 +672,7 @@ void endDragCandidates() {
     RECT r;
     GetWindowRect(hCand, &r);
     if (ui.edges) {
-        cfg.w = r.right - r.left;
-        cfg.h = r.bottom - r.top;
+        candSize() = {(int)(r.right - r.left), (int)(r.bottom - r.top)};
     }
     if (ui.moving) cfg.follow = 0;  // 使用者自己擺了位置，就固定在那裡
     if (ui.moving || !cfg.follow || preview || cfg.x != INT_MIN) {
@@ -848,7 +868,8 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE, LPWSTR cmd, int) {
     dpi = GetDeviceCaps(dc, LOGPIXELSY);
     ReleaseDC(nullptr, dc);
     loadConfig();
-    if (cfg.w < px(kMinW) || cfg.h < px(kMinH)) defaultSize();
+    cfg.single = cfg.single != 0;  // 當索引用，設定檔可能被手動改過
+    fixSizes();
     engine.spacePages = cfg.spacePages;
     engine.fullWidthPunct = cfg.punct;
     engine.associate = cfg.assoc;
