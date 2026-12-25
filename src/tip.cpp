@@ -84,6 +84,13 @@ bool isModifier(WPARAM vk) {
            vk == VK_RWIN || vk == VK_CAPITAL || vk == VK_NUMLOCK || vk == VK_SCROLL;
 }
 
+// Ctrl+`。依實體位置（數字 1 左邊）判斷，因為英式等鍵盤的虛擬鍵碼不同。
+bool isConvertHotkey(WPARAM vk, LPARAM lp) {
+    if (!down(VK_CONTROL) || down(VK_SHIFT) || down(VK_MENU) || down(VK_LWIN) || down(VK_RWIN)) return false;
+    const int scan = (lp >> 16) & 0xFF;
+    return scan ? scan == 0x29 : vk == VK_OEM_3;
+}
+
 Key translate(WPARAM vk) {
     const bool shift = down(VK_SHIFT);
     if (down(VK_CONTROL)) return {Key::Other};
@@ -136,7 +143,7 @@ private:
 
 }  // namespace
 
-// ---------------------------------------------------------------- 工作列上的「速／英」按鈕
+// ---------------------------------------------------------------- 工作列上的「繁／簡／英」按鈕
 
 class LangButton final : public LangBarItemButton, public ITfSource {
 public:
@@ -172,7 +179,9 @@ public:
     STDMETHODIMP GetStatus(DWORD* status) override { *status = 0; return S_OK; }
     STDMETHODIMP Show(BOOL) override { return E_NOTIMPL; }
     STDMETHODIMP GetTooltipString(BSTR* text) override {
-        return toBstr(chinese() ? u"速成輸入法：中文（右鍵開啟設定）" : u"速成輸入法：英文（右鍵開啟設定）", text);
+        return toBstr(!chinese() ? u"速成輸入法：英文（右鍵開啟設定）"
+                      : simplified() ? u"速成輸入法：輸出簡體（右鍵開啟設定）"
+                                     : u"速成輸入法：輸出繁體（右鍵開啟設定）", text);
     }
     STDMETHODIMP OnClick(LbiClick click, POINT pt, const RECT*) override {
         if (!service_) return S_OK;
@@ -183,11 +192,11 @@ public:
     STDMETHODIMP InitMenu(IUnknown*) override { return S_OK; }
     STDMETHODIMP OnMenuSelect(UINT) override { return S_OK; }
     STDMETHODIMP GetIcon(HICON* icon) override {  // 由呼叫者銷毀
-        *icon = (HICON)LoadImageW(g_dll, MAKEINTRESOURCEW(chinese() ? IDI_CHINESE : IDI_ENGLISH), IMAGE_ICON,
+        *icon = (HICON)LoadImageW(g_dll, MAKEINTRESOURCEW(!chinese() ? IDI_ENGLISH : simplified() ? IDI_SIMPLIFIED : IDI_TRADITIONAL), IMAGE_ICON,
                                   GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
         return *icon ? S_OK : E_FAIL;
     }
-    STDMETHODIMP GetText(BSTR* text) override { return toBstr(chinese() ? u"速" : u"英", text); }
+    STDMETHODIMP GetText(BSTR* text) override { return toBstr(!chinese() ? u"英" : simplified() ? u"簡" : u"繁", text); }
 
     STDMETHODIMP AdviseSink(REFIID iid, IUnknown* sink, DWORD* cookie) override {
         if (iid != IID_ITfLangBarItemSink_) return CONNECT_E_CANNOTCONNECT;
@@ -204,6 +213,7 @@ public:
 private:
     ~LangButton() { drop(sink_); }
     bool chinese() const { return service_ && service_->chinese(); }
+    bool simplified() const { return service_ && service_->simplified(); }
     LONG refs_ = 1;
     TextService* service_;
     LangBarItemSink* sink_ = nullptr;
@@ -246,6 +256,7 @@ STDMETHODIMP TextService::Activate(ITfThreadMgr* mgr, TfClientId id) {
     id_ = id;
     engine_.setTable(resource(IDR_TABLE));
     engine_.setPhrases(resource(IDR_PHRASES));
+    simplifier_.setTable(resource(IDR_SIMPLIFIED));
     loadUserTable();
     applySettings();
 
@@ -317,7 +328,9 @@ void TextService::loadUserTable() {
 }
 
 void TextService::applySettings() {
+    const int before = cfg_.simplified;
     cfg_.load();
+    if (button_ && cfg_.simplified != before) button_->update();
     engine_.spacePages = cfg_.spacePages;
     engine_.fullWidthPunct = cfg_.punct;
     engine_.associate = cfg_.associate;
@@ -331,6 +344,13 @@ void TextService::setChinese(bool on) {
     LONG now = -1;
     if (!getCompartment(mgr_, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, now) || (now != 0) != on)
         setCompartment(mgr_, id_, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, on);
+    if (button_) button_->update();
+}
+
+void TextService::setSimplified(bool on) {
+    cfg_.load();  // 別的程式可能改過其他設定
+    cfg_.simplified = on;
+    cfg_.save();
     if (button_) button_->update();
 }
 
@@ -369,15 +389,17 @@ bool TextService::keyboardUsable(ITfContext* ctx) {
 }
 
 // 程式先問「要不要這個鍵」，答要才會真的交來 OnKeyDown；所以這裡用引擎的副本試，不改狀態。
-STDMETHODIMP TextService::OnTestKeyDown(ITfContext* ctx, WPARAM vk, LPARAM, BOOL* eaten) {
+STDMETHODIMP TextService::OnTestKeyDown(ITfContext* ctx, WPARAM vk, LPARAM lp, BOOL* eaten) {
     *eaten = FALSE;
     trackShift(vk, true);
     if (isModifier(vk) || !chinese_ || !keyboardUsable(ctx)) return S_OK;
+    if (isConvertHotkey(vk, lp)) { *eaten = TRUE; return S_OK; }
     if (!down(VK_MENU) && !down(VK_LWIN) && !down(VK_RWIN)) {
         Engine probe = engine_;
         std::u16string ignored;
         *eaten = probe.handle(translate(vk), ignored);
     }
+    if (!*eaten) simplifier_.forget();
     if (!*eaten && engine_.associating()) {  // 不選關聯字而繼續打別的
         engine_.reset();
         hideUi();
@@ -388,6 +410,10 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* ctx, WPARAM vk, LPARAM, BOOL
 STDMETHODIMP TextService::OnKeyDown(ITfContext* ctx, WPARAM vk, LPARAM lp, BOOL* eaten) {
     OnTestKeyDown(ctx, vk, lp, eaten);
     if (!*eaten) return S_OK;
+    if (isConvertHotkey(vk, lp)) {
+        if (!(lp & (1 << 30))) setSimplified(!cfg_.simplified);  // 按住不放時不要來回切換
+        return S_OK;
+    }
     std::u16string commit;
     engine_.handle(translate(vk), commit);
     commitAndRefresh(ctx, commit);
@@ -442,7 +468,10 @@ void TextService::requestEdit(ITfContext* ctx, DWORD flags, Edit edit) {
     s->Release();
 }
 
-void TextService::commitAndRefresh(ITfContext* ctx, const std::u16string& commit) {
+void TextService::commitAndRefresh(ITfContext* ctx, const std::u16string& chosen) {
+    // 只在送出時轉換；引擎、選字表和關聯字一律使用繁體
+    const std::u16string converted = simplifier_.convert(chosen);
+    const std::u16string commit = cfg_.simplified ? converted : chosen;
     if (ctx != uiCtx_) {
         watchLayout(nullptr);
         drop(uiCtx_);
@@ -510,11 +539,13 @@ STDMETHODIMP TextService::OnCompositionTerminated(TfEditCookie ec, ITfCompositio
     if (SUCCEEDED(comp->GetRange(r.out()))) r->SetText(ec, 0, L"", 0);
     drop(comp_);
     engine_.reset();
+    simplifier_.forget();
     hideUi();
     return S_OK;
 }
 
 void TextService::abort() {
+    simplifier_.forget();
     engine_.reset();
     hideUi();
     if (comp_ && uiCtx_)
@@ -665,7 +696,7 @@ STDMETHODIMP TextService::GetCurrentPage(UINT* page) { *page = engine_.page(); r
 // ---------------------------------------------------------------- 設定選單
 
 void TextService::showMenu(POINT p) {
-    enum { Toggle = 1, TwoCol, OneCol, Dark, Reset, Assoc, SpacePage, Punct, ShiftKey };
+    enum { Toggle = 1, Traditional, Simplified, TwoCol, OneCol, Dark, Reset, Assoc, SpacePage, Punct, ShiftKey };
     if (!mgr_) return;
     cfg_.load();
     HMENU m = CreatePopupMenu();
@@ -674,6 +705,10 @@ void TextService::showMenu(POINT p) {
     };
     auto sep = [&] { AppendMenuW(m, MF_SEPARATOR, 0, nullptr); };
     add(Toggle, L"中文輸入", chinese_);
+    sep();
+    add(Traditional, L"輸出繁體字\tCtrl+`");
+    add(Simplified, L"輸出簡體字\tCtrl+`");
+    CheckMenuRadioItem(m, Traditional, Simplified, cfg_.simplified ? Simplified : Traditional, MF_BYCOMMAND);
     sep();
     add(TwoCol, L"雙直排");
     add(OneCol, L"單直排");
@@ -693,6 +728,8 @@ void TextService::showMenu(POINT p) {
     if (mgr_ && cmd) {
         switch (cmd) {
             case Toggle: toggleChinese(); break;
+            case Traditional: cfg_.simplified = 0; break;
+            case Simplified: cfg_.simplified = 1; break;
             case TwoCol: cfg_.single = 0; break;
             case OneCol: cfg_.single = 1; break;
             case Dark: cfg_.dark = !cfg_.dark; break;
@@ -704,6 +741,7 @@ void TextService::showMenu(POINT p) {
         }
         cfg_.save();
         applySettings();
+        if (button_) button_->update();
         if (uiVisible_) showUi();
     }
     Release();

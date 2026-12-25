@@ -31,6 +31,7 @@ const Field kFields[] = {
     {L"single_column", &Settings::single}, {L"dark", &Settings::dark},
     {L"association", &Settings::associate}, {L"space_pages", &Settings::spacePages},
     {L"fullwidth_punct", &Settings::punct}, {L"shift_toggle", &Settings::shiftToggle},
+    {L"simplified", &Settings::simplified},
     {L"x", &Settings::x}, {L"y", &Settings::y},
 };
 const wchar_t* const kSizeNames[2][2] = {{L"width", L"height"}, {L"single_width", L"single_height"}};
@@ -75,7 +76,7 @@ LPCWSTR edgeCursor(int e) {
 
 Settings::Settings()
     : size{kDefaultSize[0], kDefaultSize[1]}, single(0), dark(0), associate(1), spacePages(1), punct(1),
-      shiftToggle(1), x(kNoPos), y(kNoPos) {}
+      shiftToggle(1), simplified(0), x(kNoPos), y(kNoPos) {}
 
 void Settings::resetUi() {
     size[single] = kDefaultSize[single];

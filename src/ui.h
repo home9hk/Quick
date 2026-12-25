@@ -9,6 +9,7 @@ struct Settings {
     // 大小與位置以 96 DPI 為單位，不同縮放比例的程式才能共用
     struct Size { int w, h; } size[2];  // [0] 雙直排、[1] 單直排
     int single, dark, associate, spacePages, punct, shiftToggle;
+    int simplified;  // 輸出簡體字；選字表仍是繁體
     int x, y;  // 程式沒有提供文字位置時用的固定位置；kNoPos = 未設定
 
     static constexpr int kNoPos = -100000;

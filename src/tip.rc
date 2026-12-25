@@ -4,12 +4,15 @@
 // 編號須與 globals.h 一致；1 號圖示同時是鍵盤清單中的圖示
 1  ICON   "app.ico"
 2  ICON   "english.ico"
+3  ICON   "traditional.ico"
+4  ICON   "simplified.ico"
 10 RCDATA "../data/quick.txt"
 11 RCDATA "../data/phrases.txt"
+12 RCDATA "../data/simplified.txt"
 
 1 VERSIONINFO
-FILEVERSION 4,0,3,0
-PRODUCTVERSION 4,0,3,0
+FILEVERSION 4,1,0,0
+PRODUCTVERSION 4,1,0,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -17,8 +20,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", L"速成輸入法"
       VALUE "ProductName", L"速成輸入法"
-      VALUE "FileVersion", "4.0.3"
-      VALUE "ProductVersion", "4.0.3"
+      VALUE "FileVersion", "4.1.0"
+      VALUE "ProductVersion", "4.1.0"
     END
   END
   BLOCK "VarFileInfo" BEGIN VALUE "Translation", 0x0404, 0x04B0 END

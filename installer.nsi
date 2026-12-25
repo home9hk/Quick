@@ -22,10 +22,10 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "TradChinese"
 
-VIProductVersion "4.0.3.0"
+VIProductVersion "4.1.0.0"
 VIAddVersionKey /LANG=1028 "ProductName" "速成輸入法"
 VIAddVersionKey /LANG=1028 "FileDescription" "速成輸入法安裝程式"
-VIAddVersionKey /LANG=1028 "FileVersion" "4.0.3"
+VIAddVersionKey /LANG=1028 "FileVersion" "4.1.0"
 VIAddVersionKey /LANG=1028 "LegalCopyright" "Copyright (c) 2026 home9hk, MIT License"
 
 ; 元件會被其他程式載入而無法覆寫或刪除，但可以改名：先改名讓位，重新開機時再刪
@@ -79,7 +79,7 @@ Section
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\速成輸入法 自訂字庫.lnk" "$WINDIR\notepad.exe" '"$APPDATA\QuickIME\user.txt"'
   WriteRegStr HKLM "${UNINST}" "DisplayName" "速成輸入法"
-  WriteRegStr HKLM "${UNINST}" "DisplayVersion" "4.0.3"
+  WriteRegStr HKLM "${UNINST}" "DisplayVersion" "4.1.0"
   WriteRegStr HKLM "${UNINST}" "DisplayIcon" "$INSTDIR\QuickTip32.dll"
   WriteRegStr HKLM "${UNINST}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKLM "${UNINST}" "NoModify" 1
@@ -96,6 +96,7 @@ Section "Uninstall"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\licenses\LGPL-3.0.txt"
   Delete "$INSTDIR\licenses\GPL-3.0.txt"
+  Delete "$INSTDIR\licenses\Apache-2.0.txt"
   Delete "$INSTDIR\licenses\THIRD-PARTY.md"
   RMDir "$INSTDIR\licenses"
   Delete "$INSTDIR\Uninstall.exe"

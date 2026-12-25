@@ -6,8 +6,8 @@ cd "$(dirname "$0")"
 OUT=${OUT:-build}
 mkdir -p release "$OUT"
 
-g++ -std=c++17 -Wall -Wextra tests/engine_test.cpp src/engine.cpp -o "$OUT/test"
-"$OUT/test" data/quick.txt data/phrases.txt
+g++ -std=c++17 -Wall -Wextra tests/engine_test.cpp src/engine.cpp src/simplify.cpp -o "$OUT/test"
+"$OUT/test" data/quick.txt data/phrases.txt data/simplified.txt
 
 for t in "i686 32" "x86_64 64"; do
     set -- $t
@@ -15,7 +15,7 @@ for t in "i686 32" "x86_64 64"; do
     $1-w64-mingw32-g++ -std=c++17 -Os -Wall -Wextra -Wno-non-virtual-dtor -Wno-delete-non-virtual-dtor \
         -Wno-missing-field-initializers -Wno-unknown-pragmas -fno-exceptions -fno-rtti \
         -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0601 -DWINVER=0x0601 \
-        src/dll.cpp src/tip.cpp src/ui.cpp src/engine.cpp src/tip.def "$OUT/tip$2.o" -o "$OUT/QuickTip$2.dll" \
+        src/dll.cpp src/tip.cpp src/ui.cpp src/engine.cpp src/simplify.cpp src/tip.def "$OUT/tip$2.o" -o "$OUT/QuickTip$2.dll" \
         -shared -static -s -Wl,--enable-stdcall-fixup,--dynamicbase,--nxcompat \
         -lole32 -loleaut32 -luuid -lgdi32 -ladvapi32 &
 done

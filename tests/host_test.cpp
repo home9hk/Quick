@@ -521,11 +521,95 @@ int main(int argc, char** argv) {
     CHECK(openClose == 1 && press('A'));
     BSTR label = nullptr;
     HICON icon = nullptr;
-    CHECK(langButton->GetText(&label) == S_OK && !lstrcmpW(label, L"速"));
+    CHECK(langButton->GetText(&label) == S_OK && !lstrcmpW(label, L"繁"));
     CHECK(langButton->GetIcon(&icon) == S_OK && icon);
     SysFreeString(label);
     DestroyIcon(icon);
     reset();
+
+    scenario = "simplified output";
+    {
+        auto label = [] { BSTR b = nullptr; langButton->GetText(&b); std::wstring s = b ? b : L""; SysFreeString(b); return s; };
+        auto setting = [] { DWORD v = 99, n = 4; RegGetValueW(HKEY_CURRENT_USER, L"Software\\QuickIME", L"simplified", RRF_RT_REG_DWORD, nullptr, &v, &n); return v; };
+        auto hotkey = [&](int vk, LPARAM lp) {
+            BOOL t = FALSE, k = FALSE;
+            setKey(VK_CONTROL, true);
+            keySink->OnTestKeyDown(&context, vk, lp, &t);
+            if (t) keySink->OnKeyDown(&context, vk, lp, &k);
+            setKey(VK_CONTROL, false);
+            pump();
+            return t && k;
+        };
+        const LPARAM grave = 0x29 << 16;
+        CHECK(label() == L"繁");
+        type("abar1");                                   // 預設輸出繁體
+        reset();
+        CHECK(hotkey(VK_OEM_3, grave) && label() == L"簡" && setting() == 1);
+        HICON icon2 = nullptr;
+        CHECK(langButton->GetIcon(&icon2) == S_OK && icon2);
+        DestroyIcon(icon2);
+        type("yr");
+        hold("simplified");                              // 選字表仍為繁體
+        reset();
+        uiless = true;
+        type("of");
+        CandidateListUIElement* list = nullptr;
+        CHECK(element && element->QueryInterface(IID_ITfCandidateListUIElement_, (void**)&list) == S_OK);
+        if (list) {
+            BSTR s = nullptr;
+            CHECK(list->GetString(6, &s) == S_OK && !lstrcmpW(s, L"無"));
+            SysFreeString(s);
+            list->Release();
+        }
+        type("7");
+        CHECK(text == L"无");
+        uiless = false;
+        reset();
+        type("of7");
+        CHECK(text == L"无" && popup());                 // 仍有「無」的關聯字
+        type("!");
+        CHECK(text.size() >= 2);
+        reset();
+        type("o");                                        // 組字途中切換，不影響正在打的字
+        CHECK(hotkey(VK_OEM_3, grave) && text == L"人" && label() == L"繁" && setting() == 0);
+        type("f7");
+        CHECK(text == L"無");
+        reset();
+        CHECK(hotkey(VK_OEM_8, grave) && label() == L"簡");        // 英式鍵盤：同一位置，不同鍵碼
+        CHECK(!hotkey(VK_OEM_3, 0x28 << 16) && label() == L"簡");  // 英式鍵盤的 ' 鍵不是
+        CHECK(hotkey(VK_OEM_3, grave | (1 << 30)) && label() == L"簡");  // 按住不放
+        shiftTap();
+        CHECK(label() == L"英" && !hotkey(VK_OEM_3, grave));       // 英文模式留給程式使用
+        shiftTap();
+        CHECK(label() == L"簡");
+        DWORD off = 0;                                              // 別的程式切換了：取得焦點時跟上
+        RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\QuickIME", L"simplified", REG_DWORD, &off, 4);
+        mgrSink->OnSetFocus((ITfDocumentMgr*)1, (ITfDocumentMgr*)2);
+        CHECK(label() == L"繁");
+        reset();
+        // 右鍵選單：第三項是輸出簡體字
+        auto menu = [&](int downs) {
+            static int presses;
+            presses = downs;
+            HANDLE th = CreateThread(nullptr, 0, [](void*) -> DWORD {
+                for (int i = 0; i < 100 && !FindWindowW(L"#32768", nullptr); ++i) Sleep(20);
+                Sleep(holdMs ? holdMs : 200);
+                for (int i = 0; i < presses; ++i) PostMessageW(app, WM_KEYDOWN, VK_DOWN, 0);
+                PostMessageW(app, WM_KEYDOWN, VK_RETURN, 0);
+                return 0;
+            }, nullptr, 0, nullptr);
+            if (holdMs) { puts("SHOT menu"); fflush(stdout); }
+            RECT area = {};
+            langButton->OnClick(LBI_CLK_RIGHT, {300, 300}, &area);
+            WaitForSingleObject(th, 5000);
+            CloseHandle(th);
+            pump(50);
+        };
+        menu(3);
+        CHECK(label() == L"簡" && setting() == 1);
+        menu(2);
+        CHECK(label() == L"繁" && setting() == 0);
+    }
 
     scenario = "interruptions";
     type("of");

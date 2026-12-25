@@ -13,7 +13,10 @@ const wchar_t kImeName[] = L"速成輸入法";
 extern HINSTANCE g_dll;
 extern LONG g_objects;
 
-#define IDI_CHINESE 1
+#define IDI_APP 1
 #define IDI_ENGLISH 2
+#define IDI_TRADITIONAL 3
+#define IDI_SIMPLIFIED 4
 #define IDR_TABLE 10
 #define IDR_PHRASES 11
+#define IDR_SIMPLIFIED 12

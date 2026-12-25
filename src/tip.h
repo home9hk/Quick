@@ -7,6 +7,7 @@
 #include <string>
 
 #include "engine.h"
+#include "simplify.h"
 #include "ui.h"
 
 class LangButton;
@@ -69,7 +70,9 @@ public:
     STDMETHODIMP GetCurrentPage(UINT* page) override;
 
     bool chinese() const { return chinese_; }
+    bool simplified() const { return cfg_.simplified; }
     void toggleChinese();
+    void setSimplified(bool on);
     void showMenu(POINT screen);
 
 private:
@@ -106,6 +109,7 @@ private:
     LangButton* button_ = nullptr;
 
     Engine engine_;
+    Simplifier simplifier_;
     Settings cfg_;
     CandidateWindow window_;
     bool chinese_ = true;
