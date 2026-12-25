@@ -3,52 +3,9 @@
 #include <algorithm>
 #include <cstring>
 
+#include "text.h"
+
 namespace {
-
-// 從 s[i] 讀一個 UTF-8 字元並前進；格式錯誤時略過一個位元組並回傳空字串。
-std::u16string nextChar(std::string_view s, size_t& i) {
-    unsigned char c = s[i];
-    int len = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 0;
-    if (!len || i + len > s.size()) { ++i; return {}; }
-    char32_t cp = len == 1 ? c : c & (0xFF >> (len + 1));
-    for (int k = 1; k < len; ++k) {
-        unsigned char t = s[i + k];
-        if ((t & 0xC0) != 0x80) { ++i; return {}; }
-        cp = (cp << 6) | (t & 0x3F);
-    }
-    i += len;
-    if (cp > 0x10FFFF) return {};
-    if (cp < 0x10000) return std::u16string(1, (char16_t)cp);
-    cp -= 0x10000;
-    return {(char16_t)(0xD800 + (cp >> 10)), (char16_t)(0xDC00 + (cp & 0x3FF))};
-}
-
-std::string lastCharUtf8(const std::u16string& s) {
-    char32_t c = s.back();
-    if (c >= 0xDC00 && c <= 0xDFFF && s.size() > 1) c = 0x10000 + ((s[s.size() - 2] - 0xD800) << 10) + (c - 0xDC00);
-    if (c < 0x80) return {(char)c};
-    if (c < 0x800) return {(char)(0xC0 | c >> 6), (char)(0x80 | (c & 63))};
-    if (c < 0x10000) return {(char)(0xE0 | c >> 12), (char)(0x80 | (c >> 6 & 63)), (char)(0x80 | (c & 63))};
-    return {(char)(0xF0 | c >> 18), (char)(0x80 | (c >> 12 & 63)), (char)(0x80 | (c >> 6 & 63)), (char)(0x80 | (c & 63))};
-}
-
-// 在依位元組排序的「鍵<TAB>內容」文字中二分搜尋，回傳內容；找不到回傳空字串。
-std::string_view findLine(std::string_view text, std::string_view key) {
-    size_t lo = 0, hi = text.size();
-    while (lo < hi) {
-        size_t mid = lo + (hi - lo) / 2;
-        size_t begin = mid;
-        while (begin > lo && text[begin - 1] != '\n') --begin;
-        size_t end = std::min(text.find('\n', mid), text.size());
-        std::string_view line = text.substr(begin, end - begin);
-        size_t tab = std::min(line.find('\t'), line.size());
-        int c = line.substr(0, tab).compare(key);
-        if (c == 0) return tab < line.size() ? line.substr(tab + 1) : std::string_view();
-        if (c < 0) lo = std::min(end + 1, hi);
-        else hi = begin;
-    }
-    return {};
-}
 
 void addChars(std::string_view s, std::vector<std::u16string>& out) {
     for (size_t i = 0; i < s.size();) {
@@ -91,7 +48,7 @@ void Engine::setUserTable(std::string s) {
 // 依剛送出文字的最後一個字找關聯字；沒有就維持清空狀態。
 void Engine::suggest(const std::u16string& s) {
     if (!associate || s.empty()) return;
-    std::string_view line = findLine(phrases_, lastCharUtf8(s));
+    std::string_view line = findLine(phrases_, toUtf8(s.substr(charStart(s, s.size()))));
     std::u16string word;
     for (size_t i = 0; i < line.size();) {
         auto ch = nextChar(line, i);
@@ -148,10 +105,22 @@ void Engine::turnPage(int delta) {
     if (n) page_ = ((page_ + delta) % n + n) % n;
 }
 
-std::u16string Engine::radicals() const {
+std::u16string Engine::radicalsOf(const std::string& code) {
     std::u16string r;
-    for (char c : code_) r += kRadicals[c - 'a'];
+    for (char c : code) r += kRadicals[c - 'a'];
     return r;
+}
+
+std::vector<std::string> Engine::codesFor(const std::u16string& ch) const {
+    std::vector<std::string> codes;
+    const std::string key = toUtf8(ch);
+    for (size_t i = 0; !key.empty() && (i = table_.find(key, i)) != std::string_view::npos;) {
+        const size_t line = i ? table_.rfind('\n', i) + 1 : 0;  // npos + 1 = 0
+        const size_t tab = table_.find('\t', line);
+        if (tab < i) codes.emplace_back(table_.substr(line, tab - line));
+        i = std::min(table_.find('\n', i), table_.size());
+    }
+    return codes;
 }
 
 std::vector<std::u16string> Engine::pageItems() const {

@@ -16,7 +16,6 @@ const wchar_t kSettingsKey[] = L"Software\\QuickIME";
 const Settings::Size kDefaultSize[2] = {{180, 270}, {120, 430}};
 const Settings::Size kMinSize[2] = {{110, 135}, {90, 215}};
 
-struct Theme { COLORREF bg, head, headText, text, num, hover, line; };
 const Theme kLight = {RGB(255, 255, 255), RGB(38, 50, 70), RGB(255, 255, 255), RGB(25, 25, 25),
                       RGB(200, 60, 30), RGB(222, 234, 252), RGB(120, 135, 160)};
 const Theme kDark = {RGB(45, 45, 48), RGB(30, 30, 32), RGB(235, 235, 235), RGB(255, 255, 255),
@@ -31,25 +30,10 @@ const Field kFields[] = {
     {L"single_column", &Settings::single}, {L"dark", &Settings::dark},
     {L"association", &Settings::associate}, {L"space_pages", &Settings::spacePages},
     {L"fullwidth_punct", &Settings::punct}, {L"shift_toggle", &Settings::shiftToggle},
+    {L"simplified", &Settings::simplified},
     {L"x", &Settings::x}, {L"y", &Settings::y},
 };
 const wchar_t* const kSizeNames[2][2] = {{L"width", L"height"}, {L"single_width", L"single_height"}};
-
-int dpiFor(HWND w) {
-    typedef UINT(WINAPI * Fn)(HWND);  // Windows 10 1607 起才有
-    static const Fn get = (Fn)(void*)GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow");
-    if (get)
-        if (UINT d = get(w)) return (int)d;
-    HDC dc = GetDC(nullptr);
-    int d = GetDeviceCaps(dc, LOGPIXELSY);
-    ReleaseDC(nullptr, dc);
-    return d;
-}
-
-HFONT makeFont(int size) {
-    return CreateFontW(-size, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0,
-                       L"Microsoft JhengHei UI");
-}
 
 int charCount(const std::u16string& s) {
     return (int)std::count_if(s.begin(), s.end(), [](char16_t c) { return c < 0xDC00 || c > 0xDFFF; });
@@ -71,11 +55,29 @@ LPCWSTR edgeCursor(int e) {
 
 }  // namespace
 
+const Theme& themeFor(const Settings& s) { return s.dark ? kDark : kLight; }
+
+int dpiFor(HWND w) {
+    typedef UINT(WINAPI * Fn)(HWND);  // Windows 10 1607 起才有
+    static const Fn get = (Fn)(void*)GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow");
+    if (get)
+        if (UINT d = get(w)) return (int)d;
+    HDC dc = GetDC(nullptr);
+    int d = GetDeviceCaps(dc, LOGPIXELSY);
+    ReleaseDC(nullptr, dc);
+    return d;
+}
+
+HFONT makeFont(int size) {
+    return CreateFontW(-size, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0,
+                       L"Microsoft JhengHei UI");
+}
+
 // ---------------------------------------------------------------- 設定
 
 Settings::Settings()
     : size{kDefaultSize[0], kDefaultSize[1]}, single(0), dark(0), associate(1), spacePages(1), punct(1),
-      shiftToggle(1), x(kNoPos), y(kNoPos) {}
+      shiftToggle(1), simplified(0), x(kNoPos), y(kNoPos) {}
 
 void Settings::resetUi() {
     size[single] = kDefaultSize[single];
@@ -134,7 +136,7 @@ CandidateWindow::Layout CandidateWindow::layout(int w, int h) const {
 }
 
 void CandidateWindow::paint(HDC dc, int w, int h) const {
-    const Theme& th = cfg_.dark ? kDark : kLight;
+    const Theme& th = themeFor(cfg_);
     const Layout l = layout(w, h);
     const HBRUSH brush = (HBRUSH)GetStockObject(DC_BRUSH);
     RECT all = {0, 0, w, h}, head = {0, 0, w, l.head};

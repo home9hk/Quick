@@ -34,7 +34,10 @@ public:
     // 剛送出一個字，候選清單顯示的是可以接在後面的關聯字
     bool associating() const { return assoc_; }
     bool active() const { return assoc_ || !code_.empty(); }
-    std::u16string radicals() const;
+    std::u16string radicals() const { return radicalsOf(code_); }
+    static std::u16string radicalsOf(const std::string& code);
+    // 反查：這個字的所有速成碼（內建碼表）
+    std::vector<std::string> codesFor(const std::u16string& ch) const;
     std::vector<std::u16string> pageItems() const;
     const std::vector<std::u16string>& candidates() const { return cands_; }
     int page() const { return page_; }

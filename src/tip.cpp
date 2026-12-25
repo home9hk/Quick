@@ -7,6 +7,9 @@ namespace {
 
 const GUID kUiElementGuid = {0x3f1d5c0e, 0x8a57, 0x4c0b, {0x9b, 0x1e, 0x52, 0xd3, 0x6a, 0x07, 0xc4, 0x91}};
 
+const GUID kLookupKeyGuid = {0x7b0e2f4a, 0x1c93, 0x4d56, {0xa7, 0x28, 0x0e, 0x91, 0xbd, 0x35, 0x6c, 0xf2}};
+constexpr int kGraveScan = 0x29;  // 數字 1 左邊的鍵
+
 const wchar_t* wide(const std::u16string& s) { return reinterpret_cast<const wchar_t*>(s.c_str()); }
 
 template <class T>
@@ -84,6 +87,16 @@ bool isModifier(WPARAM vk) {
            vk == VK_RWIN || vk == VK_CAPITAL || vk == VK_NUMLOCK || vk == VK_SCROLL;
 }
 
+// 依實體位置判斷「`」鍵，因為英式等鍵盤的虛擬鍵碼不同。
+bool isGrave(WPARAM vk, LPARAM lp, int modifier) {
+    for (int m : {VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN})
+        if (down(m) != (m == modifier)) return false;
+    const int scan = (lp >> 16) & 0xFF;
+    return scan ? scan == kGraveScan : vk == VK_OEM_3;
+}
+bool isConvertHotkey(WPARAM vk, LPARAM lp) { return isGrave(vk, lp, VK_CONTROL); }
+bool isLookupHotkey(WPARAM vk, LPARAM lp) { return isGrave(vk, lp, VK_MENU); }
+
 Key translate(WPARAM vk) {
     const bool shift = down(VK_SHIFT);
     if (down(VK_CONTROL)) return {Key::Other};
@@ -136,7 +149,7 @@ private:
 
 }  // namespace
 
-// ---------------------------------------------------------------- 工作列上的「速／英」按鈕
+// ---------------------------------------------------------------- 工作列上的「繁／簡／英」按鈕
 
 class LangButton final : public LangBarItemButton, public ITfSource {
 public:
@@ -172,7 +185,9 @@ public:
     STDMETHODIMP GetStatus(DWORD* status) override { *status = 0; return S_OK; }
     STDMETHODIMP Show(BOOL) override { return E_NOTIMPL; }
     STDMETHODIMP GetTooltipString(BSTR* text) override {
-        return toBstr(chinese() ? u"速成輸入法：中文（右鍵開啟設定）" : u"速成輸入法：英文（右鍵開啟設定）", text);
+        return toBstr(!chinese() ? u"速成輸入法：英文（右鍵開啟設定）"
+                      : simplified() ? u"速成輸入法：輸出簡體（右鍵開啟設定）"
+                                     : u"速成輸入法：輸出繁體（右鍵開啟設定）", text);
     }
     STDMETHODIMP OnClick(LbiClick click, POINT pt, const RECT*) override {
         if (!service_) return S_OK;
@@ -183,11 +198,11 @@ public:
     STDMETHODIMP InitMenu(IUnknown*) override { return S_OK; }
     STDMETHODIMP OnMenuSelect(UINT) override { return S_OK; }
     STDMETHODIMP GetIcon(HICON* icon) override {  // 由呼叫者銷毀
-        *icon = (HICON)LoadImageW(g_dll, MAKEINTRESOURCEW(chinese() ? IDI_CHINESE : IDI_ENGLISH), IMAGE_ICON,
+        *icon = (HICON)LoadImageW(g_dll, MAKEINTRESOURCEW(!chinese() ? IDI_ENGLISH : simplified() ? IDI_SIMPLIFIED : IDI_TRADITIONAL), IMAGE_ICON,
                                   GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
         return *icon ? S_OK : E_FAIL;
     }
-    STDMETHODIMP GetText(BSTR* text) override { return toBstr(chinese() ? u"速" : u"英", text); }
+    STDMETHODIMP GetText(BSTR* text) override { return toBstr(!chinese() ? u"英" : simplified() ? u"簡" : u"繁", text); }
 
     STDMETHODIMP AdviseSink(REFIID iid, IUnknown* sink, DWORD* cookie) override {
         if (iid != IID_ITfLangBarItemSink_) return CONNECT_E_CANNOTCONNECT;
@@ -204,6 +219,7 @@ public:
 private:
     ~LangButton() { drop(sink_); }
     bool chinese() const { return service_ && service_->chinese(); }
+    bool simplified() const { return service_ && service_->simplified(); }
     LONG refs_ = 1;
     TextService* service_;
     LangBarItemSink* sink_ = nullptr;
@@ -211,7 +227,7 @@ private:
 
 // ---------------------------------------------------------------- 生命週期
 
-TextService::TextService() : window_(*this, cfg_) { InterlockedIncrement(&g_objects); }
+TextService::TextService() : window_(*this, cfg_), lookup_(engine_, cfg_) { InterlockedIncrement(&g_objects); }
 
 TextService::~TextService() { InterlockedDecrement(&g_objects); }
 
@@ -246,6 +262,7 @@ STDMETHODIMP TextService::Activate(ITfThreadMgr* mgr, TfClientId id) {
     id_ = id;
     engine_.setTable(resource(IDR_TABLE));
     engine_.setPhrases(resource(IDR_PHRASES));
+    simplifier_.setTable(resource(IDR_SIMPLIFIED));
     loadUserTable();
     applySettings();
 
@@ -254,6 +271,11 @@ STDMETHODIMP TextService::Activate(ITfThreadMgr* mgr, TfClientId id) {
         Deactivate();
         return E_FAIL;
     }
+    // 許多程式不會把 Alt 組合鍵當成一般按鍵交來，要登記為保留鍵才收得到
+    const UINT grave = MapVirtualKeyW(kGraveScan, MAPVK_VSC_TO_VK);
+    lookupKey_ = {grave ? grave : VK_OEM_3, TF_MOD_ALT};
+    keys->PreserveKey(id_, kLookupKeyGuid, &lookupKey_, L"手寫查碼", 4);
+
     threadMgrCookie_ = advise(mgr_, IID_ITfThreadMgrEventSink, static_cast<ITfThreadMgrEventSink*>(this));
     focusCookie_ = advise(mgr_, IID_ITfThreadFocusSink, static_cast<ITfThreadFocusSink*>(this));
 
@@ -277,6 +299,7 @@ STDMETHODIMP TextService::Deactivate() {
     abort();
     watchLayout(nullptr);
     window_.destroy();
+    lookup_.destroy();
     drop(uiCtx_);
     drop(comp_);
     if (button_) {
@@ -294,7 +317,10 @@ STDMETHODIMP TextService::Deactivate() {
     unadvise(mgr_, focusCookie_);
     unadvise(mgr_, threadMgrCookie_);
     Ref<ITfKeystrokeMgr> keys(mgr_, IID_ITfKeystrokeMgr);
-    if (keys) keys->UnadviseKeyEventSink(id_);
+    if (keys) {
+        keys->UnpreserveKey(kLookupKeyGuid, &lookupKey_);
+        keys->UnadviseKeyEventSink(id_);
+    }
     drop(mgr_);
     id_ = TF_CLIENTID_NULL;
     return S_OK;
@@ -317,7 +343,9 @@ void TextService::loadUserTable() {
 }
 
 void TextService::applySettings() {
+    const int before = cfg_.simplified;
     cfg_.load();
+    if (button_ && cfg_.simplified != before) button_->update();
     engine_.spacePages = cfg_.spacePages;
     engine_.fullWidthPunct = cfg_.punct;
     engine_.associate = cfg_.associate;
@@ -331,6 +359,13 @@ void TextService::setChinese(bool on) {
     LONG now = -1;
     if (!getCompartment(mgr_, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, now) || (now != 0) != on)
         setCompartment(mgr_, id_, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, on);
+    if (button_) button_->update();
+}
+
+void TextService::setSimplified(bool on) {
+    cfg_.load();  // 別的程式可能改過其他設定
+    cfg_.simplified = on;
+    cfg_.save();
     if (button_) button_->update();
 }
 
@@ -369,15 +404,18 @@ bool TextService::keyboardUsable(ITfContext* ctx) {
 }
 
 // 程式先問「要不要這個鍵」，答要才會真的交來 OnKeyDown；所以這裡用引擎的副本試，不改狀態。
-STDMETHODIMP TextService::OnTestKeyDown(ITfContext* ctx, WPARAM vk, LPARAM, BOOL* eaten) {
+STDMETHODIMP TextService::OnTestKeyDown(ITfContext* ctx, WPARAM vk, LPARAM lp, BOOL* eaten) {
     *eaten = FALSE;
     trackShift(vk, true);
+    if (vk == VK_ESCAPE && lookup_.visible()) { *eaten = TRUE; return S_OK; }
     if (isModifier(vk) || !chinese_ || !keyboardUsable(ctx)) return S_OK;
+    if (isConvertHotkey(vk, lp) || isLookupHotkey(vk, lp)) { *eaten = TRUE; return S_OK; }
     if (!down(VK_MENU) && !down(VK_LWIN) && !down(VK_RWIN)) {
         Engine probe = engine_;
         std::u16string ignored;
         *eaten = probe.handle(translate(vk), ignored);
     }
+    if (!*eaten) simplifier_.forget();
     if (!*eaten && engine_.associating()) {  // 不選關聯字而繼續打別的
         engine_.reset();
         hideUi();
@@ -388,9 +426,24 @@ STDMETHODIMP TextService::OnTestKeyDown(ITfContext* ctx, WPARAM vk, LPARAM, BOOL
 STDMETHODIMP TextService::OnKeyDown(ITfContext* ctx, WPARAM vk, LPARAM lp, BOOL* eaten) {
     OnTestKeyDown(ctx, vk, lp, eaten);
     if (!*eaten) return S_OK;
+    if (vk == VK_ESCAPE && lookup_.visible()) { lookup_.close(); return S_OK; }
+    if (isLookupHotkey(vk, lp)) {
+        if (!(lp & (1 << 30))) toggleLookup(ctx);
+        return S_OK;
+    }
+    if (isConvertHotkey(vk, lp)) {
+        if (!(lp & (1 << 30))) setSimplified(!cfg_.simplified);  // 按住不放時不要來回切換
+        return S_OK;
+    }
     std::u16string commit;
     engine_.handle(translate(vk), commit);
     commitAndRefresh(ctx, commit);
+    return S_OK;
+}
+
+STDMETHODIMP TextService::OnPreservedKey(ITfContext* ctx, REFGUID guid, BOOL* eaten) {
+    *eaten = guid == kLookupKeyGuid && chinese_;
+    if (*eaten) toggleLookup(ctx);
     return S_OK;
 }
 
@@ -426,23 +479,27 @@ STDMETHODIMP TextService::OnSetFocus(ITfDocumentMgr* now, ITfDocumentMgr* before
 }
 STDMETHODIMP TextService::OnSetFocus(BOOL) { shiftAlone_ = false; return S_OK; }
 STDMETHODIMP TextService::OnSetThreadFocus() { applySettings(); return S_OK; }
-STDMETHODIMP TextService::OnKillThreadFocus() { shiftAlone_ = false; abort(); return S_OK; }
+STDMETHODIMP TextService::OnKillThreadFocus() { shiftAlone_ = false; abort(); lookup_.close(); return S_OK; }
 
 // ---------------------------------------------------------------- 組字
 
-void TextService::requestEdit(ITfContext* ctx, DWORD flags, Edit edit) {
+bool TextService::requestEdit(ITfContext* ctx, DWORD flags, Edit edit) {
     // 工作階段可能延後執行，期間要保住本物件和文件
     AddRef();
     ctx->AddRef();
     auto guard = std::shared_ptr<void>(nullptr, [this, ctx](void*) { ctx->Release(); Release(); });
     auto* s = new (std::nothrow) EditSession([this, guard, edit](TfEditCookie ec) { if (mgr_) edit(ec); });
-    if (!s) return;
-    HRESULT hr;
-    ctx->RequestEditSession(id_, s, flags, &hr);
+    if (!s) return false;
+    HRESULT hr = E_FAIL;
+    const HRESULT asked = ctx->RequestEditSession(id_, s, flags, &hr);
     s->Release();
+    return SUCCEEDED(asked) && SUCCEEDED(hr);
 }
 
-void TextService::commitAndRefresh(ITfContext* ctx, const std::u16string& commit) {
+void TextService::commitAndRefresh(ITfContext* ctx, const std::u16string& chosen) {
+    // 只在送出時轉換；引擎、選字表和關聯字一律使用繁體
+    const std::u16string converted = simplifier_.convert(chosen);
+    const std::u16string commit = cfg_.simplified ? converted : chosen;
     if (ctx != uiCtx_) {
         watchLayout(nullptr);
         drop(uiCtx_);
@@ -510,11 +567,13 @@ STDMETHODIMP TextService::OnCompositionTerminated(TfEditCookie ec, ITfCompositio
     if (SUCCEEDED(comp->GetRange(r.out()))) r->SetText(ec, 0, L"", 0);
     drop(comp_);
     engine_.reset();
+    simplifier_.forget();
     hideUi();
     return S_OK;
 }
 
 void TextService::abort() {
+    simplifier_.forget();
     engine_.reset();
     hideUi();
     if (comp_ && uiCtx_)
@@ -590,6 +649,32 @@ STDMETHODIMP TextService::OnLayoutChange(ITfContext* ctx, LayoutCode code, ITfCo
     return S_OK;
 }
 
+HWND TextService::ownerOf(ITfContext* ctx) {
+    HWND owner = nullptr;
+    Ref<ITfContextView> view;
+    if (ctx && SUCCEEDED(ctx->GetActiveView(view.out())) && view) view->GetWnd(&owner);
+    return owner ? owner : GetFocus();
+}
+
+// ctx 可以是 nullptr（由選單開啟），那時用目前焦點所在的文件
+void TextService::toggleLookup(ITfContext* ctx) {
+    const LONG now = GetMessageTime();
+    if (now && now == lookupTime_) return;  // 同一次按鍵可能經兩條途徑送來
+    lookupTime_ = now;
+    if (lookup_.visible()) { lookup_.close(); return; }
+    abort();
+    Ref<ITfDocumentMgr> doc;
+    Ref<ITfContext> top;
+    if (!ctx && SUCCEEDED(mgr_->GetFocus(doc.out())) && doc && SUCCEEDED(doc->GetTop(top.out()))) ctx = top.get();
+    const bool asked = ctx && requestEdit(ctx, TF_ES_ASYNCDONTCARE | TF_ES_READ, [this, ctx](TfEditCookie ec) {
+        RECT r;
+        bool pending;
+        const bool known = textRect(ec, ctx, r, pending);
+        lookup_.open(ownerOf(ctx), known ? &r : nullptr);
+    });
+    if (!asked) lookup_.open(ownerOf(ctx), nullptr);
+}
+
 void TextService::watchLayout(ITfContext* ctx) {
     if (ctx && layoutCookie_ == TF_INVALID_COOKIE)
         layoutCookie_ = advise(ctx, IID_ITfTextLayoutSink_, static_cast<TextLayoutSink*>(this));
@@ -614,11 +699,7 @@ void TextService::showUi() {
     v.page = engine_.page();
     v.pageCount = engine_.pageCount();
     v.associating = engine_.associating();
-    HWND owner = nullptr;
-    Ref<ITfContextView> view;
-    if (uiCtx_ && SUCCEEDED(uiCtx_->GetActiveView(view.out())) && view) view->GetWnd(&owner);
-    if (!owner) owner = GetFocus();
-    window_.show(owner, v, hasAnchor_ ? &anchor_ : nullptr);
+    window_.show(ownerOf(uiCtx_), v, hasAnchor_ ? &anchor_ : nullptr);
 }
 
 void TextService::hideUi() {
@@ -665,7 +746,7 @@ STDMETHODIMP TextService::GetCurrentPage(UINT* page) { *page = engine_.page(); r
 // ---------------------------------------------------------------- 設定選單
 
 void TextService::showMenu(POINT p) {
-    enum { Toggle = 1, TwoCol, OneCol, Dark, Reset, Assoc, SpacePage, Punct, ShiftKey };
+    enum { Toggle = 1, Traditional, Simplified, Lookup, TwoCol, OneCol, Dark, Reset, Assoc, SpacePage, Punct, ShiftKey };
     if (!mgr_) return;
     cfg_.load();
     HMENU m = CreatePopupMenu();
@@ -674,6 +755,11 @@ void TextService::showMenu(POINT p) {
     };
     auto sep = [&] { AppendMenuW(m, MF_SEPARATOR, 0, nullptr); };
     add(Toggle, L"中文輸入", chinese_);
+    sep();
+    add(Traditional, L"輸出繁體字\tCtrl+`");
+    add(Simplified, L"輸出簡體字\tCtrl+`");
+    CheckMenuRadioItem(m, Traditional, Simplified, cfg_.simplified ? Simplified : Traditional, MF_BYCOMMAND);
+    add(Lookup, L"手寫查碼\tAlt+`");
     sep();
     add(TwoCol, L"雙直排");
     add(OneCol, L"單直排");
@@ -693,6 +779,9 @@ void TextService::showMenu(POINT p) {
     if (mgr_ && cmd) {
         switch (cmd) {
             case Toggle: toggleChinese(); break;
+            case Lookup: lookupTime_ = 0; toggleLookup(nullptr); break;
+            case Traditional: cfg_.simplified = 0; break;
+            case Simplified: cfg_.simplified = 1; break;
             case TwoCol: cfg_.single = 0; break;
             case OneCol: cfg_.single = 1; break;
             case Dark: cfg_.dark = !cfg_.dark; break;
@@ -704,7 +793,9 @@ void TextService::showMenu(POINT p) {
         }
         cfg_.save();
         applySettings();
+        if (button_) button_->update();
         if (uiVisible_) showUi();
+        lookup_.refresh();
     }
     Release();
 }

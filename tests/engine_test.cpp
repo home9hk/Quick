@@ -1,4 +1,7 @@
 #include "../src/engine.h"
+#include "../src/handwriting.h"
+#include "../src/simplify.h"
+#include "../src/text.h"
 #include "../src/placement.h"
 
 #include <algorithm>
@@ -161,6 +164,61 @@ int main(int, char** argv) {
     CHECK(below.x == -1000 && below.y == 124);          // 平常貼在文字下方
     Pos above = placeBeside({-1000, 1000, -960, 1020}, 180, 270, screen, 4);
     CHECK(above.x == -1000 && above.y == 1000 - 4 - 270);  // 下方不夠就改到上方
+
+    // 簡體輸出
+    const std::string pairs = slurp(argv[3]);
+    auto simple = [&](std::vector<std::u16string> commits) {
+        Simplifier s;
+        s.setTable(pairs);
+        std::u16string r;
+        for (auto& c : commits) r += s.convert(c);
+        return r;
+    };
+    CHECK(simple({u"繁", u"體", u"轉", u"換"}) == u"繁体转换");
+    CHECK(simple({u"裏", u"裡", u"衞", u"衛", u"說", u"説", u"臺", u"滙"}) == u"里里卫卫说说台汇");
+    CHECK(simple({u"你", u"嗰", u"啲", u"，", u"abc"}) == u"你嗰啲，abc");  // 沒有通用簡體的字保留
+    CHECK(simple({u"看", u"著"}) == u"看着" && simple({u"顯", u"著"}) == u"显著" && simple({u"著", u"名"}) == u"著名");
+    CHECK(simple({u"藉", u"口"}) == u"借口" && simple({u"慰", u"藉"}) == u"慰藉");
+    CHECK(simple({u"餅", u"乾"}) == u"饼干" && simple({u"乾隆"}) == u"乾隆" && simple({u"回", u"覆"}) == u"回复");
+    size_t keys = 0;
+    for (size_t i = 0; i < pairs.size(); ++keys) {  // 每一列都要搜尋得到
+        size_t tab = pairs.find('\t', i), end = pairs.find('\n', i);
+        std::string key = pairs.substr(i, tab - i), prev;
+        if (size_t p = key.find('<'); p != std::string::npos) { prev = key.substr(0, p); key = key.substr(p + 1); }
+        Simplifier s;
+        s.setTable(pairs);
+        s.convert(fromUtf8(prev));
+        CHECK(toUtf8(s.convert(fromUtf8(key))) == pairs.substr(tab + 1, end - tab - 1));
+        i = end + 1;
+    }
+    CHECK(keys > 3000);
+
+    // 反查速成碼
+    e.setTable(table);
+    CHECK(e.codesFor(u"明") == std::vector<std::string>{"ab"} && Engine::radicalsOf("ab") == u"日月");
+    CHECK(e.codesFor(u"日") == std::vector<std::string>{"a"} && e.codesFor(u"x").empty() && e.codesFor(u"").empty());
+    CHECK(e.codesFor(u"咗").size() == 1);
+
+    // 手寫辨識：座標是手寫的大概位置
+    const std::string shapes = slurp(argv[4]);
+    Handwriting hw;
+    CHECK(hw.recognize({{{0, 0}, {9, 9}}}, 8).empty());  // 未載入
+    CHECK(!hw.load("abcd") && !hw.load("") && !hw.load(shapes.substr(0, 1000)) && !hw.loaded());
+    CHECK(hw.load(shapes));
+    auto sees = [&](std::vector<InkStroke> ink, char32_t want, size_t within) {
+        auto r = hw.recognize(ink, 8);
+        auto at = std::find(r.begin(), r.end(), want);
+        return r.size() == 8 && at < r.begin() + within;
+    };
+    std::vector<InkStroke> ming = {{{20, 40}, {22, 120}}, {{20, 42}, {70, 38}, {68, 118}}, {{24, 78}, {66, 76}}, {{24, 116}, {68, 114}},
+        {{110, 25}, {108, 100}, {90, 150}}, {{110, 27}, {170, 25}, {168, 145}, {150, 138}}, {{112, 60}, {166, 58}}, {{110, 95}, {166, 92}}};
+    CHECK(sees(ming, U'明', 1));
+    std::swap(ming[0], ming[6]);
+    std::swap(ming[2], ming[5]);
+    CHECK(sees(ming, U'明', 3));                                      // 筆順錯亂
+    CHECK(sees({{{10, 50}, {190, 46}}}, U'一', 3));
+    CHECK(sees({{{100, 10}, {60, 110}, {10, 180}}, {{95, 60}, {140, 130}, {195, 180}}}, U'人', 3));
+    CHECK(sees({{{100, 10}}, {{50, 50}}}, U'\0', 0) == false && hw.recognize({{}, {}}, 8).empty());  // 只有點、空筆劃都不可出錯
 
     puts(failures ? "FAILED" : "all engine tests passed");
     return failures != 0;
